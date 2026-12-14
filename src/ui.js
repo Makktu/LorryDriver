@@ -1,0 +1,454 @@
+import { readChunk } from './stream.js'
+import './ui.css'
+import { weatherModes, wipeModes, lampModes } from './climate.js'
+import {
+  createIcons,
+  Package,
+  PackageCheck,
+  Sun,
+  Moon,
+  CloudRain,
+  CloudDrizzle,
+  CloudFog,
+  Cloud,
+  Sunset,
+  Camera,
+  Volume2,
+  VolumeX,
+  Pause,
+  ArrowUp,
+  CornerUpLeft,
+  CornerUpRight,
+  CornerDownLeft,
+  MapPin,
+  Map as MapIcon,
+  Navigation,
+  X,
+  Play,
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  Truck,
+  Lightbulb,
+} from 'lucide'
+import {
+  gradient,
+  elevationProfile,
+  dial,
+  fitCanvas,
+  instruction,
+  mapDraw,
+  formatDist,
+  mapScale,
+} from './nav.js'
+import { district, nearest, origin, width, height, route, buildingCount, totalMetres } from './map.js'
+
+const icons = {
+  Package,
+  PackageCheck,
+  Sun,
+  Moon,
+  CloudRain,
+  CloudDrizzle,
+  CloudFog,
+  Cloud,
+  Sunset,
+  Camera,
+  Volume2,
+  VolumeX,
+  Pause,
+  ArrowUp,
+  CornerUpLeft,
+  CornerUpRight,
+  CornerDownLeft,
+  MapPin,
+  Map: MapIcon,
+  Navigation,
+  X,
+  Play,
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  Truck,
+  Lightbulb,
+}
+const icon = (s) => '<i data-lucide="' + s + '"></i>'
+const $ = (id) => document.getElementById(id)
+const html = (id, val) => {
+  if ($(id).dataset.value !== val) {
+    $(id).innerHTML = val
+    $(id).dataset.value = val
+    return true
+  }
+}
+const bind = [
+  ['Accelerate', 'W / ↑'],
+  ['Brake, then reverse', 'S / ↓'],
+  ['Steer', 'A / D'],
+  ['Air brake', 'Space'],
+  ['Load or unload', 'E'],
+  ['Cab / follow', 'C'],
+  ['Cab look', 'Mouse'],
+  ['Centre view', 'Q'],
+  ['Follow camera', 'Drag'],
+  ['Route map', 'M'],
+  ['Indicators', 'Z / X'],
+  ['Headlights', 'L'],
+  ['Wipers', 'J'],
+  ['Weather', 'G'],
+  ['Skip 12 hours', 'T'],
+  ['Time & weather', 'Clock'],
+  ['Horn', 'H'],
+  ['Cruise control', 'F'],
+  ['Parking brake', 'B'],
+  ['Recover to road', 'R'],
+  ['Sound', 'V'],
+  ['Pause', 'Esc'],
+]
+export function interfaceUI(state, action) {
+  const { p, job, sound, yards, weather } = state
+  $('ui').innerHTML = `
+
+ <section id="job" class="panel" title="View job and route (M)" data-key="m"></section>
+ <div id="top" class="row">
+ <button class="time row panel" data-key="conditions" title="Time and weather" aria-label="Time and weather"><span id="sky"></span><span id="clock"></span><div class="sep"></div><span id="place">Coventry, UK</span><div class="sep"></div><span id="slope" title="Height above sea level and road gradient"></span></button>
+ <button class="panel" title="Change camera (C)" aria-label="Change camera" data-key="c">${icon('Camera')}</button>
+ <button class="panel" title="Toggle sound (V)" aria-label="Toggle sound" id="sound" data-key="v"></button>
+ <button class="panel" title="Pause and controls (Esc)" aria-label="Pause and controls" data-key="escape">${icon('Pause')}</button>
+ </div>
+ <div id="speed"><canvas id="dial"></canvas><div id="gear"></div><div id="limit" class="limit">30</div></div>
+ <div id="nav" class="panel" title="Open route map (M)" data-key="m"><div class="row" id="turn"></div><canvas id="mini"></canvas><div id="street" class="row"></div></div>
+ <button class="panel" id="help" data-key="escape"><span><kbd>W A S D</kbd> Drive</span><span><kbd>C</kbd> Camera</span><span><kbd>M</kbd> Map</span><span><kbd>Esc</kbd> Menu</span></button>
+ <div id="message"></div><div id="status"></div>
+ <div id="touch"><div class="row"><button data-hold="a">${icon('ChevronLeft')}</button><button data-hold="d">${icon('ChevronRight')}</button></div><button data-key="e">Load</button><div class="row"><button data-hold="s">${icon('ArrowDown')}</button><button data-hold="w">${icon('ArrowUp')}</button></div></div>
+ <div id="overlay" hidden></div>`
+  const refresh = () => createIcons({ icons })
+  refresh()
+  $('ui').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-key]')
+    if (btn) {
+      action(btn.dataset.key)
+      btn.blur()
+    }
+  })
+  for (const btn of document.querySelectorAll('[data-hold]')) {
+    btn.onpointerdown = (e) => {
+      sound.start()
+      btn.setPointerCapture(e.pointerId)
+      state.keys.add(btn.dataset.hold)
+    }
+    btn.onlostpointercapture = () => state.keys.delete(btn.dataset.hold)
+  }
+  function modal(mode) {
+    const m = $('overlay')
+    m.hidden = !mode
+    if (!mode) return
+    if (mode === 'failed') {
+      m.innerHTML = `<div class="panel modal" role="alertdialog" aria-modal="true"><small>Contract cancelled</small><h2>Pedestrian collision</h2>
+     <p style="margin:16px 0">The job has ended. You lost the delivery fee and incurred a £${job.penalty} penalty.</p>
+     <div class="row details"><b>Session balance</b><strong>${job.earnings < 0 ? '−' : ''}£${Math.abs(job.earnings)}</strong></div>
+     <div class="actions row"><button class="primary" data-key="enter">Start a new job &nbsp; ↵</button></div></div>`
+      return
+    }
+    if (mode === 'conditions') {
+      const options = (key, values) =>
+        values
+          .map(
+            (v) =>
+              '<button data-key="set-' +
+              key +
+              '-' +
+              v +
+              '" aria-pressed="' +
+              (weather[key] === v) +
+              '">' +
+              v +
+              '</button>',
+          )
+          .join('')
+      m.innerHTML = `<div class="panel modal conditions" role="dialog" aria-modal="true">
+     <header class="row"><div><small>Coventry &nbsp; / &nbsp; ${weather.clock}</small><h2>Time and weather</h2></div><button data-key="escape" aria-label="Close">${icon('X')}</button></header>
+     <p>A full day takes five minutes of driving. Choose a setting to resume.</p>
+     <h3>Time of day</h3><div class="row"><button data-key="set-time-360">Dawn</button><button data-key="set-time-720">Noon</button><button data-key="set-time-1080">Dusk</button><button data-key="set-time-1320">Night</button></div>
+     <h3>Weather &nbsp; <kbd>G</kbd></h3><div class="row">${options('mode', weatherModes)}</div>
+     <h3>Wipers &nbsp; <kbd>J</kbd></h3><div class="row">${options('wiper', wipeModes)}</div>
+     <h3>Headlights &nbsp; <kbd>L</kbd></h3><div class="row">${options('lights', lampModes)}</div>
+     <div class="actions row"><button data-key="escape" class="primary">${icon('Play')}Resume</button></div></div>`
+      refresh()
+      return
+    }
+    const big = mode === 'map'
+    m.innerHTML = `<div class="panel modal ${big ? 'large' : ''}" role="dialog" aria-modal="true">
+  <header class="row"><div><small>Westway Logistics &nbsp; / &nbsp; Coventry</small><h2>${big ? 'Coventry route map' : 'Drive paused'}</h2></div><button data-key="escape" title="Close" aria-label="Close">${icon('X')}</button></header>
+  ${
+    big
+      ? `<div class="row details"><b>${job.from.name} &nbsp; → &nbsp; ${job.to.name}</b><strong>£${job.pay} &nbsp; · &nbsp; ${formatDist(state.nav.dist)} to ${job.stage}</strong></div>
+  <div class="mapview"><canvas id="big" aria-label="Coventry street and building map"></canvas>
+  <button class="layers" aria-pressed="false">Streets only</button>
+  <span class="readout" hidden></span>
+  <div class="zoom"><button aria-label="Zoom in">+</button><button aria-label="Zoom out">−</button><button aria-label="Fit whole district">Fit</button></div></div>
+  <div class="profile"><div><b>${job.loaded ? 'Remaining route' : 'Haul elevation'}</b><span id="relief"></span></div><canvas id="profile" aria-label="Elevation along delivery route"></canvas></div>
+  <div class="source"><span>1:1 &nbsp; · &nbsp; ${(totalMetres / 1000).toFixed(1)} km of roads &nbsp; · &nbsp; ${buildingCount.toLocaleString('en-GB')} buildings</span><span><a class="export" download="coventry.json">Map data</a> &nbsp; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a> &nbsp; <a href="https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc" target="_blank" rel="noopener" title="© Environment Agency copyright and/or database right 2022. All rights reserved.">LiDAR © Environment Agency 2022 · OGL</a></span></div><p>${job.cargo} · ${job.weight} t · ${formatDist(job.metres)} haul &nbsp; / &nbsp; ${job.loaded ? 100 - job.damage + '% intact' : 'Awaiting collection'} &nbsp; / &nbsp; Stop in the yellow bay and press E to ${job.loaded ? 'unload' : 'load'}.</p>`
+      : `<p>Follow the yellow route to ${job.target.name}. Stop inside the marked bay and press E to ${job.loaded ? 'unload' : 'collect your cargo'}.</p>
+  <div id="bindings">${bind.map(([s, k]) => '<div class="row">' + s + '<kbd>' + k + '</kbd></div>').join('')}</div>`
+  }
+  <p style="margin-top:12px">${job.count} delivered &nbsp; · &nbsp; ${job.earnings < 0 ? '−' : ''}£${Math.abs(job.earnings)} balance &nbsp; · &nbsp; ${(p.metres / 1000).toFixed(1)} km driven</p>
+  <div class="actions row">${big && !job.loaded && !job.wait ? '<button class="offer" data-key="offer">Next load offer ' + icon('ChevronRight') + '</button>' : ''}${!big ? '<button data-key="conditions">' + icon('Cloud') + 'Weather</button>' : ''}<button data-key="r">${icon('RotateCcw')}Recover</button>
+  <button data-key="${big ? 'menu' : 'm'}">${icon(big ? 'Truck' : 'Map')}${big ? 'Controls' : 'Route map'}</button>
+  <button data-key="escape" class="primary">${icon('Play')}Resume</button></div></div>`
+    refresh()
+    if (big) {
+      const c = $('big'),
+        w = c.clientWidth,
+        h = c.clientHeight
+      const preview = job.loaded ? null : route(job.from.x, job.from.z, job.to)
+      const view = { x: width / 2, z: height / 2, zoom: 1 },
+        base = mapScale(w, h)
+      const extent = [[p.x, p.z], ...state.nav.line, ...(preview?.line ?? [])]
+      const xx = extent.map((q) => q[0]),
+        zz = extent.map((q) => q[1])
+      const west = Math.min(...xx),
+        north = Math.min(...zz),
+        east = Math.max(...xx),
+        south = Math.max(...zz)
+      view.x = (west + east) / 2
+      view.z = (north + south) / 2
+      view.zoom = Math.max(
+        1,
+        Math.min(10, (w - 160) / (east - west + 250) / base, (h - 62) / (south - north + 200) / base),
+      )
+      const paint = () =>
+        mapDraw(fitCanvas(c, w, h), w, h, p, state.nav, yards, job, true, preview, view)
+      $('relief').textContent = 'Loading profile…'
+      overview()
+        .then((layer) => {
+          if (!c.isConnected) return
+          view.overview = layer
+          paint()
+          elevationProfile(
+            $('profile'),
+            $('relief'),
+            preview ? [job.from.bay, ...preview.line] : [[p.x, p.z], ...state.nav.line],
+            layer,
+            preview ? '#58b5ff' : '#ffd14d',
+            (point) => {
+              view.inspection = point
+              paint()
+            },
+          )
+        })
+        .catch(() => {
+          if (c.isConnected) $('relief').textContent = 'Map detail unavailable'
+        })
+      const layers = m.querySelector('.layers'),
+        readout = m.querySelector('.readout')
+      const file = m.querySelector('.export')
+      file.onclick = async () => {
+        if (file.ariaBusy === 'true') return
+        file.ariaBusy = 'true'
+        file.textContent = 'Preparing…'
+        try {
+          const { manifest, pack, ...data } = district
+          data.buildings = []
+          const files = Object.values(manifest)
+          while (files.length) {
+            for (const t of await Promise.all(files.splice(0, 6).map(readChunk)))
+              data.buildings.push(...t.buildings)
+          }
+          const link = document.createElement('a')
+          link.download = file.download
+          link.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }))
+          link.click()
+          setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+          file.textContent = 'Map data'
+        } catch {
+          file.textContent = 'Retry download'
+        }
+        file.ariaBusy = 'false'
+      }
+      layers.onclick = () => {
+        view.streets = !view.streets
+        layers.setAttribute('aria-pressed', String(view.streets))
+        layers.textContent = view.streets ? 'Show route' : 'Streets only'
+        readout.hidden = true
+        paint()
+      }
+      function move(x, z) {
+        view.x = Math.max(0, Math.min(width, x))
+        view.z = Math.max(0, Math.min(height, z))
+        paint()
+      }
+      function zoom(to, u = 0, v = 0) {
+        const last = view.zoom
+        view.zoom = Math.max(1, Math.min(96, to))
+        const shift = (1 / last - 1 / view.zoom) / base
+        if (view.zoom === 1) move(width / 2, height / 2)
+        else move(view.x + shift * u, view.z + shift * v)
+      }
+      m.querySelectorAll('.zoom button').forEach(
+        (btn, i) => (btn.onclick = () => zoom([view.zoom * 1.65, view.zoom / 1.65, 1][i])),
+      )
+      c.onwheel = (e) => {
+        e.preventDefault()
+        zoom(view.zoom * Math.exp(-0.003 * e.deltaY), e.offsetX - w / 2, e.offsetY - h / 2)
+      }
+      c.onpointerdown = (e) => c.setPointerCapture(e.pointerId)
+      c.onpointermove = (e) => {
+        if (c.hasPointerCapture(e.pointerId))
+          move(view.x - e.movementX / base / view.zoom, view.z - e.movementY / base / view.zoom)
+      }
+      c.addEventListener('pointermove', (e) => {
+        const x = view.x + (e.offsetX - w / 2) / (base * view.zoom),
+          z = view.z + (e.offsetY - h / 2) / (base * view.zoom)
+        readout.hidden = !view.streets || x < 0 || x > width || z < 0 || z > height
+        if (!readout.hidden) {
+          const n = nearest(x, z)
+          readout.textContent =
+            (n.d < 20 ? n.r.name + '  ·  ' : '') +
+            Math.round(origin[0] + x) +
+            ' E  ·  ' +
+            Math.round(origin[1] - z) +
+            ' N  ·  ' +
+            (view.overview?.height(x, z)?.toFixed(1) ?? '…') +
+            ' m ODN'
+        }
+      })
+      c.onpointerleave = () => (readout.hidden = true)
+      c.ondblclick = () => zoom(1)
+      paint()
+    }
+  }
+  let lastDraw = -1,
+    prevTarget
+  function render() {
+    const nav = state.nav,
+      spd = Math.abs(p.v) * 2.23694,
+      gear = p.park ? 'P' : p.gear === -1 ? 'R' : 'A' + p.gear
+    html('limit', String(p.limit))
+    $('limit').classList.toggle('excess', spd > p.limit + 0.5)
+    $('limit').title =
+      p.posted > p.limit ? 'Lorry limit · road signed ' + p.posted + ' mph' : 'Current lorry limit'
+    const skyIcon = {
+      Rain: 'CloudRain',
+      Fog: 'CloudFog',
+      Drizzle: 'CloudDrizzle',
+      Overcast: 'Cloud',
+      Clear: weather.dusk > 0.55 ? 'Sunset' : weather.day > 0.5 ? 'Sun' : 'Moon',
+    }[weather.name]
+    const skyChanged = html('sky', icon(skyIcon))
+    $('sky').title = weather.name + ' • ' + weather.mode
+    html('clock', weather.clock)
+    html(
+      'place',
+      p.x >= 10000 && p.x <= 11425 && p.z >= 8540 && p.z <= 9670 ? 'Willenhall, UK' : 'Coventry, UK',
+    )
+    html('gear', gear)
+    html('slope', Math.round(p.elevation) + ' m &nbsp; <b>' + gradient(p.grade) + '</b>')
+    let dirty = html('sound', icon(sound.muted ? 'VolumeX' : 'Volume2')) || skyChanged
+    dirty =
+      html(
+        'job',
+        `<div class="row"><div class="icon">${icon(job.loaded ? 'PackageCheck' : 'Package')}</div><div><small>${job.loaded ? 'Deliver to' : 'Pick up from'}</small><h1>${job.target.name}</h1></div></div><div id="cargo"><span>${job.cargo} &nbsp; · &nbsp; ${job.weight} t</span><strong>£${job.pay}</strong></div>`,
+      ) || dirty
+    const [arrow, name, dist] = instruction(p, nav, job)
+    dirty = html('turn', icon(arrow) + '<b>' + dist + '</b><span>' + name + '</span>') || dirty
+    dirty =
+      html(
+        'street',
+        '<div>' + icon('Navigation') + nav.road + '</div><span>' + formatDist(nav.dist) + '</span>',
+      ) || dirty
+    let msg = ''
+    if (job.wait)
+      msg =
+        (job.loaded ? 'Unloading' : 'Loading') +
+        '<progress max="2.4" value="' +
+        (2.4 - job.wait) +
+        '"></progress>'
+    else if (state.notice && job.clock < state.until) msg = state.notice
+    else if (job.inBay)
+      msg =
+        Math.abs(p.v) > 0.45
+          ? '<kbd>Space</kbd> Stop in the bay'
+          : '<kbd>E</kbd> ' + (job.loaded ? 'Unload' : 'Load') + ' ' + job.cargo.toLowerCase()
+    else if (p.park) msg = '<kbd>B</kbd> Release parking brake'
+    else if (nav.dist < 36) msg = 'Stop inside the yellow loading bay'
+    else if (p.unstable) msg = 'Excess cornering force • Ease off'
+    else if (p.signal && p.signal.light !== 'green' && p.signal.gap >= 0)
+      msg =
+        (p.signal.light === 'ready'
+          ? 'Red + amber'
+          : p.signal.light === 'amber'
+            ? 'Amber'
+            : 'Red light') +
+        ' · ' +
+        Math.round(p.signal.gap) +
+        ' m'
+    else if (spd > p.limit + 0.5) msg = 'Above ' + p.limit + ' mph limit'
+    html('message', msg)
+    dirty =
+      html(
+        'status',
+        (p.blink < 0 ? icon('ArrowLeft') : '') +
+          (p.lights ? icon('Lightbulb') : '') +
+          (p.gripLimited && !state.cab ? '<span>Low grip</span>' : '') +
+          (p.cruise ? 'Cruise ' + Math.round(p.cruise * 2.23694) + ' mph' : '') +
+          (p.blink > 0 ? icon('ArrowRight') : ''),
+      ) || dirty
+    if (dirty) refresh()
+    $('ui').classList.toggle('cabin', state.cab)
+
+    $('help').hidden = spd > 4
+    document.querySelector('#touch [data-key=e]').textContent = job.loaded ? 'Unload' : 'Load'
+    if (!state.cab) {
+      const g = fitCanvas($('dial'), 196, 196)
+      g.clearRect(0, 0, 196, 196)
+      dial(g, 98, 98, 97, spd, 60, 10, 'MPH')
+      if (job.clock - lastDraw > 0.075 || lastDraw < 0 || prevTarget !== job.target) {
+        prevTarget = job.target
+        const c = $('mini'),
+          w = c.clientWidth,
+          h = c.clientHeight
+        mapDraw(fitCanvas(c, w, h), w, h, p, nav, yards, job, false, null, {
+          buildings: state.world.buildings,
+        })
+        lastDraw = job.clock
+      }
+    }
+  }
+  return { render, modal }
+}
+
+let mapLayer
+function overview() {
+  return (mapLayer ??= readChunk('overview')
+    .then(({ paths, names, heights, step }) => {
+      const data = new Int16Array(Uint8Array.from(atob(heights), (c) => c.charCodeAt(0)).buffer)
+      const stride = width / step + 1
+      return {
+        names,
+        paths: paths.map(([id, d]) => ({ pos: id.split(',').map((i) => Number(i) * 250 + 125), d })),
+        height(x, z) {
+          const i = Math.min(stride - 2, Math.floor(x / step)),
+            j = Math.min(height / step - 1, Math.floor(z / step))
+          const k = j * stride + i,
+            u = x / step - i,
+            v = z / step - j
+          return (
+            ((data[k] * (1 - u) + data[k + 1] * u) * (1 - v) +
+              (data[k + stride] * (1 - u) + data[k + stride + 1] * u) * v) /
+            100
+          )
+        },
+      }
+    })
+    .catch((e) => {
+      mapLayer = null
+      throw e
+    }))
+}

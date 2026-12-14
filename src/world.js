@@ -1,0 +1,610 @@
+import { roundel, markings, signalHeads } from './markings.js'
+import * as T from 'three'
+import {
+  cube,
+  flat,
+  canvas,
+  texture,
+  noise,
+  rng,
+  tau,
+  wallTex,
+  signTex,
+  panel,
+  canopy,
+  windows,
+} from './art.js'
+import { footprintIndex, wooded, town } from './buildings.js'
+import { surfaces, surfaceMaterials } from './surfaces.js'
+import { createStream, home, size } from './stream.js'
+import { pedestrians } from './people.js'
+import { liftAt, width, height, graph, localRoads, nearby, along, distance } from './map.js'
+
+export function buildWorld(root, allYards, load) {
+  const mat = (map) => new T.MeshLambertMaterial({ map })
+  const stone = noise(228, 33),
+    grass = noise(219, 56)
+  const normal = mat(null),
+    brick = mat(wallTex()),
+    tiles = mat(wallTex(true)),
+    grain = mat(stone)
+  const houseBricks = wallTex()
+  houseBricks.repeat.set(2, 2)
+  const shapes = {
+    facade: [cube, mat(houseBricks)],
+    box: [cube, normal],
+    brick: [cube, brick],
+    roof: [cube, tiles],
+    path: [cube, grain],
+    leaf: canopy(),
+    litWindow: [
+      cube,
+      new T.MeshLambertMaterial({
+        map: windows(),
+        emissiveMap: windows(),
+        emissive: 0xffb45c,
+        emissiveIntensity: 0,
+      }),
+    ],
+    glass: [cube, new T.MeshPhongMaterial({ map: windows(), specular: 0x535c6b, shininess: 34 })],
+    spire: [new T.ConeGeometry(0.5, 1, 8), normal],
+    round: [new T.CylinderGeometry(0.5, 0.5, 1, 8), normal],
+    hedge: [cube, mat(grass)],
+  }
+  // Wear along the wheel tracks, slight discolouration by the gutter.
+  const wearMap = texture(
+    canvas(512, 8, (g, w, h) => {
+      const grad = g.createLinearGradient(0, 0, w, 0)
+      for (const [k, a] of [
+        [0, 0.3],
+        [0.055, 0.08],
+        [0.11, 0],
+        [0.155, 0.116],
+        [0.22, 0.014],
+        [0.28, 0.014],
+        [0.345, 0.116],
+        [0.4, 0],
+        [0.5, 0.03],
+        [0.6, 0],
+        [0.655, 0.116],
+        [0.72, 0.014],
+        [0.78, 0.014],
+        [0.845, 0.116],
+        [0.89, 0],
+        [0.945, 0.08],
+        [1, 0.3],
+      ])
+        grad.addColorStop(k, 'rgba(25,22,20,' + a + ')')
+      g.fillStyle = grad
+      g.fillRect(0, 0, w, h)
+    }),
+  )
+  const surfacesKit = surfaceMaterials(grass, stone, noise(213, 57), wearMap)
+  const buildingsKit = {
+    brick: new T.MeshLambertMaterial({ map: wallTex(), vertexColors: true, side: T.DoubleSide }),
+    tile: new T.MeshLambertMaterial({ map: wallTex(true), vertexColors: true, side: T.DoubleSide }),
+  }
+  const signs = new Map(
+    ['give_way', 'stop', 5, 10, 15, 20, 30, 40, 50, 60, 70].map((v) => [v, roundel(v)]),
+  )
+  const shared = new Set([
+    cube,
+    flat,
+    ...signs.values(),
+    ...Object.values(shapes).flat(),
+    ...Object.values(surfacesKit),
+    ...Object.values(buildingsKit),
+  ])
+  const ground = [],
+    lamps = [],
+    people = [],
+    buildings = []
+  function create(tile, raw, terrain) {
+    const scene = new T.Group()
+    const iterator = populate(tile, raw, terrain, scene)
+    function dispose() {
+      iterator.return()
+      scene.removeFromParent()
+      const resources = new Set()
+      scene.traverse((o) => {
+        if (o.isInstancedMesh) o.dispose()
+        if (o.geometry) resources.add(o.geometry)
+        if (o.material && !shared.has(o.material)) {
+          resources.add(o.material)
+          if (o.material.map) resources.add(o.material.map)
+        }
+      })
+      for (const r of resources) if (!shared.has(r)) r.dispose()
+      scene.clear()
+    }
+    return {
+      id: tile.id,
+      scene,
+      dispose,
+      cancel: dispose,
+      step() {
+        const step = iterator.next()
+        if (step.done) {
+          Object.assign(this, step.value)
+          root.add(scene)
+        }
+        return step.done
+      },
+    }
+  }
+  function* populate(tile, raw, terrain, scene) {
+    const owns = (x, z) => home(x, z) === tile.id
+    const roads = localRoads(tile.cx, tile.cz, size / 2 + 16)
+    const yards = allYards.filter((y) => owns(...y.bay))
+    const buildings = raw.get(tile.id).buildings
+    const context = footprintIndex(
+      tile.needs.flatMap((k) => raw.get(k).buildings),
+      tile,
+    )
+    const { built } = context
+    yield
+    const heads = [],
+      cells = [],
+      lamps = [],
+      ground = [],
+      solids = [],
+      batches = new Map()
+    const o = new T.Object3D(),
+      color = new T.Color()
+    const rand = rng(106 + tile.i * 3391 + tile.j * 53353),
+      pick = (a) => a[Math.floor(rand() * a.length)]
+    yield* surfaces(scene, terrain, ground, cells, surfacesKit, yards, roads, tile, owns)
+    let current
+    function rise(x, z) {
+      if (!current?.profile) return 0
+      let best = Infinity,
+        h = 0
+      for (const e of current.parts) {
+        const dx = x - e.x,
+          dz = z - e.z,
+          k = Math.min(e.len, Math.max(0, dx * e.dx + dz * e.dz))
+        const d = (dx - k * e.dx) ** 2 + (dz - k * e.dz) ** 2
+        if (d < best) {
+          best = d
+          h = liftAt(current, e.s + k)
+        }
+      }
+      return h
+    }
+    function levelAt(x, z) {
+      return terrain.height(x, z) + rise(x, z)
+    }
+    function add(type, x, y, z, w, h, d, c, a = 0, tilt = 0, roll = 0, level) {
+      if ((level === undefined && h <= 0.1 && type === 'box') || type === 'path') {
+        const pose = terrain.pose(x, z, -a, d / 2, d / 2, w / 2)
+        tilt = pose.pitch
+        roll = pose.roll
+        level = pose.y + rise(x, z)
+        if (current?.profile)
+          tilt += Math.atan(
+            (rise(x - (Math.sin(a) * d) / 2, z - (Math.cos(a) * d) / 2) -
+              rise(x + (Math.sin(a) * d) / 2, z + (Math.cos(a) * d) / 2)) /
+              d,
+          )
+      }
+      const key = type + ':' + Math.floor(x / 115) + ':' + Math.floor(z / 115)
+      if (!batches.has(key)) batches.set(key, { type, list: [] })
+      o.position.set(x, y + (level ?? levelAt(x, z)), z)
+      o.rotation.set(tilt, a, roll, 'YXZ')
+      o.scale.set(w, h, d)
+      o.updateMatrix()
+      batches.get(key).list.push([o.matrix.clone(), color.set(c).clone()])
+    }
+    function solid(x, z, w, d, a = 0) {
+      solids.push({
+        lift: rise(x, z),
+        x,
+        z,
+        w: w / 2,
+        d: d / 2,
+        c: Math.cos(a),
+        s: Math.sin(a),
+        r: Math.hypot(w, d) * 0.5,
+      })
+    }
+    function frame(x, z, a, level = levelAt(x, z)) {
+      const c = Math.cos(a),
+        s = Math.sin(a)
+      const pt = (u, v) => [x + c * u + s * v, z - s * u + c * v]
+      function box(u, y, v, w, h, d, col, shape = 'box', tilt = 0, roll = 0) {
+        const [X, Z] = pt(u, v)
+        add(shape, X, y, Z, w, h, d, col, a, tilt, roll, level)
+      }
+      return { box, pt }
+    }
+    const localYards = allYards.filter(
+      (y) => Math.abs(y.x - tile.cx) < 230 && Math.abs(y.z - tile.cz) < 230,
+    )
+    const inYard = (x, z, pad = 0) => localYards.some((y) => y.inside(x, z, pad))
+    const avoid = []
+    function lamp(x, z, a, side) {
+      const { box, pt } = frame(x, z, -a),
+        metal = 0x535f65
+      box(0, 3.75, 0, 0.105, 7.5, 0.105, metal, 'round')
+      box(0, 0.65, 0, 0.175, 1.3, 0.175, 0x434c50, 'round')
+      box(-side * 0.62, 7.48, 0, 1.45, 0.094, 0.105, metal, 'box', 0, -side * 0.21)
+      box(-side * 1.52, 7.63, 0, 0.89, 0.145, 0.34, 0x46515a)
+      box(-side * 1.52, 7.55, 0, 0.72, 0.032, 0.28, 0xfff9d9)
+      box(0, 1.55, 0, 0.115, 0.17, 0.115, 0xfade41)
+      const [lx, lz] = pt(-side * 1.52, 0)
+      lamps.push({ lift: rise(x, z), x: lx, z: lz, y: levelAt(x, z) + 7.52, a, side })
+      avoid.push([x, z])
+      solid(x, z, 0.12, 0.12)
+    }
+    for (const r of roads) {
+      yield
+      current = r
+      if (r.profile) {
+        for (let s = 2; s < r.len; s += 3) {
+          const h = liftAt(r, s)
+          if (h < 0.3) continue
+          const [x, z, a] = along(r, s)
+          if (!owns(x, z)) continue
+          const { box, pt } = frame(x, z, -a)
+          const pitch =
+            terrain.pose(x, z, a, 1.5, 1.5).pitch +
+            Math.atan((liftAt(r, s + 1.5) - liftAt(r, s - 1.5)) / 3)
+          for (const side of [-1, 1]) {
+            const u = side * (r.w + 1.87)
+            const [px, pz] = pt(u, 0)
+            const other = nearby(px, pz, r)
+            if (other.d < 7 && Math.abs(h - liftAt(other.r, other.s)) < 1.5) continue
+            box(u, 0.24, 0, 0.47, 0.58, 3.1, 0xb0ada4, 'box', pitch)
+            box(u, 0.98, 0, 0.14, 0.16, 3.1, 0x78858b, 'box', pitch)
+            box(u, 0.7, 0, 0.12, 0.65, 0.13, 0x667275)
+          }
+          if ((s - 2) % 24 === 0 && h > 1.5 && nearby(x, z, r).d > 9 && !built(x, z, 2)) {
+            box(0, -h / 2 - 0.35, 0, 2.4, h - 0.3, 1.45, 0x999689)
+            box(0, -1, 0, r.w * 1.75, 0.65, 1.7, 0xb7b4aa)
+            current = null
+            solid(x, z, 2.4, 1.45, -a)
+            solids.at(-1).pier = true
+            current = r
+          }
+        }
+      }
+      markings(r, { owns, add, frame, heads, scene, levelAt, signs })
+      const major = r.name === 'St James Lane'
+      if (r.ring) {
+        if (r.exit) {
+          const [x, z, a] = along(r, Math.max(0, r.len - 20))
+          if (owns(x, z)) {
+            const { box, pt } = frame(x, z, -a)
+            for (const u of [-4.6, 4.6]) box(u, 3.25, 0, 0.19, 6.8, 0.19, 0x596369)
+            box(0, 6.3, 0, 9.6, 0.32, 0.3, 0x545d62)
+            box(-1.65, 6.35, 0.18, 5.45, 1.46, 0.16, 0x273434)
+            const [u, v] = pt(-1.65, 0.28)
+            panel(
+              scene,
+              signTex(
+                r.exit === '1' ? 'J1   Foleshill Rd' : '↖  Exit   J' + r.exit,
+                '#075540',
+                '#fffdf4',
+              ),
+              u,
+              levelAt(x, z) + 6.35,
+              v,
+              5.35,
+              1.38,
+              -a,
+            )
+          }
+        }
+      }
+      const clear = (s) =>
+        (graph[r.from].length < 3 || s > 6) && (graph[r.to].length < 3 || s < r.len - 6)
+      for (const side of [-1, 1]) {
+        for (let s = 2.15; s < r.len; s += 2.15) {
+          const [x, z, a] = along(r, s, side * (r.w + 1.18))
+          if (owns(x, z) && clear(s) && nearby(x, z, r).d > 7 && !inYard(x, z, 1)) {
+            add('box', x, -0.017, z, 1.99, 0.008, 0.019, 0x8a8985, -a)
+            if (Math.round(s / 2.15) % 14 === 5) {
+              const [u, v] = along(r, s, side * (r.w - 0.17))
+              add('box', u, 0.022, v, 0.29, 0.012, 0.49, 0x2c3034, -a)
+              for (let j = -2; j <= 2; j++)
+                add(
+                  'box',
+                  u + j * 0.08 * Math.sin(a),
+                  0.031,
+                  v - j * 0.08 * Math.cos(a),
+                  0.29,
+                  0.006,
+                  0.029,
+                  0x767877,
+                  -a,
+                )
+            }
+          }
+        }
+        for (let s = 0.5; s < r.len; s += 1) {
+          if (!clear(s)) continue
+          const [x, z, a] = along(r, s, side * (r.w + 0.11))
+          if (!owns(x, z) || nearby(x, z, r).d < 5.3 || inYard(x, z)) continue
+          add('box', x, 0.037, z, 0.225, 0.1, 0.988, 0xc9c5b9, -a)
+          if (major) {
+            for (const k of [0.36, 0.55]) {
+              const [X, Z] = along(r, s, side * (r.w - k))
+              add('box', X, 0.014, Z, 0.09, 0.008, 1.02, 0xffcd50, -a)
+            }
+          }
+        }
+        for (let s = side === -1 ? 16 : 35; s < r.len - 6; s += 52) {
+          const [x, z, a] = along(r, s, side * (r.w + 0.89))
+          if (!owns(x, z) || inYard(x, z, 1) || built(x, z, 0.65) || nearby(x, z, r).d < 7) continue
+          lamp(x, z, a, side)
+        }
+        if (!r.ring && r.len > 65) {
+          const [x, z, a] = along(r, side === 1 ? r.len - 13 : 13, side * (r.w + 1.96))
+          if (owns(x, z) && !inYard(x, z, 2) && !built(x, z, 1) && nearby(x, z, r).d > 6) {
+            const yaw = -a + (side === 1 ? Math.PI : 0)
+            const { box } = frame(x, z, yaw)
+            for (const u of [-1, 1]) box(u, 0.48, 0, 0.063, 0.98, 0.065, 0x393c40)
+            box(0, 1, 0, 2.73, 0.46, 0.07, 0x34373c)
+            panel(
+              scene,
+              signTex(r.name.toUpperCase()),
+              x + 0.04 * Math.sin(yaw),
+              levelAt(x, z) + 1,
+              z + 0.04 * Math.cos(yaw),
+              2.7,
+              0.43,
+              yaw,
+            )
+          }
+        }
+      }
+    }
+    current = null
+    yield* town(scene, cells, frame, solid, inYard, terrain, buildings, context, buildingsKit)
+    const greens = [0x61903d, 0x729a41, 0x467444, 0x688747, 0x859d45, 0x407650, 0x798f41, 0x9fa94c]
+    function tree(x, z, s) {
+      const root = pick(greens)
+      solid(x, z, 0.32 * s, 0.32 * s)
+      add('round', x, 2.18 * s, z, 0.47 * s, 4.5 * s, 0.47 * s, 0x604632)
+      for (const k of [-1, 1])
+        add(
+          'round',
+          x + k * 0.69 * s,
+          3.94 * s,
+          z,
+          0.176 * s,
+          2.62 * s,
+          0.176 * s,
+          0x564233,
+          0,
+          0,
+          -k * 0.599,
+        )
+      for (let i = 0; i < 7; i++) {
+        const a = i * 2.4,
+          b = i === 0 ? 0 : (1.1 + rand() * 0.9) * s,
+          y = (i === 0 ? 7.4 : 4.5 + i * 0.34) * s
+        const r = (1.7 + rand() * 0.95) * s
+        const col = new T.Color(root).multiplyScalar(0.76 + rand() * 0.45 + (i === 0 ? 0.29 : 0))
+        add(
+          'leaf',
+          x + b * Math.sin(a),
+          y,
+          z + b * Math.cos(a),
+          r,
+          r * (1 + rand() * 0.45),
+          r,
+          col,
+          a,
+          (rand() - 0.5) * 0.5,
+          (rand() - 0.5) * 0.45,
+        )
+      }
+    }
+    for (let i = 0; i < 365; i++) {
+      if (i % 40 === 0) yield
+      const x = tile.x + rand() * size,
+        z = tile.z + rand() * size
+      if (x < -90 || z < -90 || x > width + 90 || z > height + 90) continue
+      const forest = wooded(x, z)
+      if (!forest && rand() > 0.16) continue
+      const n = nearby(x, z)
+      if ((n.r && n.d < n.r.w + 4) || inYard(x, z, 4) || built(x, z, 3.6)) continue
+      tree(x, z, forest ? 0.95 + rand() * 0.84 : 0.71 + rand() * 0.7)
+    }
+    for (const r of roads) {
+      const verge = rng(r.id)
+      for (let s = 8; s < r.len; s += 18 + verge() * 15) {
+        const [x, z] = along(r, s, (verge() < 0.5 ? -1 : 1) * (r.w + 2.85))
+        if (
+          owns(x, z) &&
+          !built(x, z, 2.6) &&
+          !inYard(x, z, 4) &&
+          nearby(x, z, r).d > 7 &&
+          avoid.every((p) => distance(p, [x, z]) > 4)
+        )
+          tree(x, z, 0.65 + rand() * 0.4)
+      }
+    }
+    for (const y of yards) {
+      const a = -y.a - (y.side * Math.PI) / 2
+      // Local +Z faces the road.
+      const wall = y.span - 1,
+        gate = wall - 1,
+        shed = (y.span - 4) * 2
+      const [x, z] = y.pt(0, 39),
+        { box, pt } = frame(x, z, a)
+      const accent = pick([0x2678ae, 0xc9592a, 0x297171, 0x2e4d74])
+      const base = terrain.height(x, z)
+      const back = y.compact ? 3 : 0
+      box(0, 3.76, back, shed, 7.55, 13 - 2 * back, 0xb2bfc6)
+      solid(...pt(0, back), shed, 13 - 2 * back, a)
+      box(0, 7.52, back, shed + 0.7, 0.63, 13.5 - 2 * back, accent)
+      for (let j = 1 - shed / 2; j < shed / 2; j++) box(j, 3.4, 6.56, 0.084, 7, 0.09, 0x88979d)
+      box(0, 6, 6.71, shed, 0.4, 0.3, accent)
+      const [sx, sz] = pt(0, 6.94)
+      panel(
+        scene,
+        signTex(y.name.toUpperCase(), '#172a41', '#fffcf1', 864),
+        sx,
+        base + 6.45,
+        sz,
+        14,
+        1.77,
+        a,
+      )
+      for (const u of y.compact ? [-10, 0, 10] : [-20, -10, 0, 10, 20]) {
+        const [dx, dz] = pt(u, 6.94)
+        if (y.compact || Math.abs(u) !== 10) {
+          box(u, 5.64, 7.08, 1.24, 0.121, 0.4, 0x545c60)
+          const [lx, lz] = pt(u, 7.32)
+          lamps.push({ x: lx, y: base + 5.6, z: lz, a, side: 0, yard: true })
+        }
+        panel(
+          scene,
+          signTex('0' + (u / 10 + (y.compact ? 2 : 3)), '#ffbb26', '#1d2839', 150),
+          dx,
+          base + 5.26,
+          dz,
+          0.85,
+          0.61,
+          a,
+        )
+        box(u, 2.43, 6.74, 5, 4.86, 0.26, 0x30383e)
+        box(u, 2.23, 6.9, 4.4, 4.43, 0.15, 0x707a82)
+        for (let j = 0; j < 13; j++) box(u, 0.25 + j * 0.34, 7, 4.4, 0.04, 0.1, 0x43474c)
+        for (const pane of [-1, 0, 1]) {
+          box(u + pane * 1.32, 2.55, 7.07, 1.14, 0.45, 0.08, 0x1f2d3a)
+          box(u + pane * 1.32, 2.55, 7.12, 0.99, 0.31, 0.035, 0x526c79)
+        }
+        for (const k of [-1, 1]) {
+          box(u + k * 2.73, 0.63, 7.33, 0.22, 1.28, 0.22, 0xffba22, 'round')
+          box(u + k * 2.73, 0.85, 7.33, 0.226, 0.25, 0.226, 0x252938, 'round')
+        }
+      }
+      for (const k of [-1, 1]) {
+        solid(...pt(wall * k, 13 + back), 0.18, 38 - 2 * back, a)
+        for (let j = -6 + back * 2; j < 32; j++) {
+          const [wx, wz] = pt(wall * k, j + 0.5)
+          add('box', wx, 0.93, wz, 0.18, 2.14, 1.01, 0x626b77, a)
+        }
+        const [gx, gz] = pt(gate * k, 32.4)
+        const gateBox = frame(gx, gz, a).box
+        for (const t of [-1, 1]) gateBox(t * 0.64, 1.38, 0, 0.115, 2.76, 0.115, 0x424950)
+        panel(
+          scene,
+          signTex('GOODS IN', '#ffcd42', '#192b3c'),
+          gx,
+          terrain.height(gx, gz) + 2.5,
+          gz,
+          2.15,
+          0.61,
+          a,
+        )
+        gateBox(0, 0.7, -0.6, 0.27, 1.42, 0.27, 0xffbd19, 'round')
+        for (const top of [0.52, 1.11]) gateBox(0, top, -0.6, 0.28, 0.23, 0.28, 0x282929, 'round')
+        for (let j = y.compact ? 1 : 0; j < 8; j++)
+          frame(...pt(wall * k, j * 5 - 4), a).box(0, 1, 0, 0.25, 2.3, 0.25, 0x363c44)
+        for (let j = 0; j < 4; j++) {
+          const u = k * (wall - 6 + (j % 2) * 2),
+            v = 10 + Math.floor(j / 2) * 2
+          solid(...pt(u, v), 1.8, 1.8, a)
+          box(u, 0.8, v, 1.8, 1.5, 1.8, 0xbf8a62)
+          for (const band of [-0.56, 0.56]) box(u + band, 0.84, v, 0.064, 1.48, 1.81, 0x464c49)
+          box(u, 1.11, v + 0.91, 0.52, 0.31, 0.03, 0xe6e1d5)
+          box(k * (wall - 6 + (j % 2) * 2), 0.12, 10 + Math.floor(j / 2) * 2, 1.9, 0.24, 1.9, 0x84552e)
+        }
+        box(k * 9, 0.033, 17, 0.16, 0.027, 8, 0xffe6ac)
+        box(0, 0.033, 17 + k * 4, 18, 0.027, 0.16, 0xffe6ac)
+      }
+    }
+
+    for (const { type, list } of batches.values()) {
+      yield
+      const [geo, material] = shapes[type],
+        m = new T.InstancedMesh(geo, material, list.length)
+      list.forEach(([matrix, c], i) => {
+        m.setMatrixAt(i, matrix)
+        m.setColorAt(i, c)
+      })
+      m.castShadow = true
+      m.receiveShadow = true
+      m.computeBoundingSphere()
+      scene.add(m)
+      cells.push(m)
+    }
+    batches.clear()
+    // Register each obstacle with the 24 m cells a lorry could touch it from.
+    const grid = new Map()
+    const cellId = (x, z) => Math.floor(x / 24) + 100000 * Math.floor(z / 24)
+    for (const b of solids) {
+      const r = b.r + 4.22
+      for (let x = b.x - r; x <= b.x + r + 24; x += 24)
+        for (let z = b.z - r; z <= b.z + r + 24; z += 24) {
+          const id = cellId(x, z)
+          if (!grid.has(id)) grid.set(id, [])
+          grid.get(id).push(b)
+        }
+    }
+    const walkers = pedestrians(scene, allYards, terrain, roads, built, owns)
+    return { cells, lamps, ground, buildings, walkers, grid, lights: signalHeads(scene, heads) }
+  }
+  const stream = createStream(allYards, create, load)
+  let revision = -1
+  function refresh() {
+    const token = stream.stats.built + stream.stats.released
+    if (token === revision) return
+    revision = token
+    ground.length = lamps.length = people.length = buildings.length = 0
+    for (const c of stream.active.values()) {
+      ground.push(...c.ground)
+      lamps.push(...c.lamps)
+      people.push(...c.walkers.people)
+      buildings.push(...c.buildings)
+    }
+  }
+  return {
+    ...stream,
+    signals(time) {
+      for (const t of stream.active.values()) t.lights(time)
+    },
+    stream,
+    lamps,
+    ground,
+    buildings,
+    windows: shapes.litWindow[1],
+    roadMaterial: surfacesKit.road,
+    async warm(x, z) {
+      await stream.warm(x, z)
+      refresh()
+    },
+    obstaclesAt(x, z) {
+      const out = []
+      const id = Math.floor(x / 24) + 100000 * Math.floor(z / 24)
+      for (const c of stream.active.values()) {
+        const list = c.grid.get(id)
+        if (list) out.push(...list)
+      }
+      return out
+    },
+    walkers: {
+      people,
+      update(dt, p, cars) {
+        for (const c of stream.active.values()) c.walkers.update(dt, p, cars)
+      },
+      sync(p, time) {
+        for (const c of stream.active.values()) c.walkers.sync(p, time)
+      },
+    },
+    update(x, z) {
+      const ready = stream.update(x, z)
+      refresh()
+      for (const chunk of stream.active.values())
+        for (const cell of chunk.cells) {
+          const { center: c, radius: r } = cell.boundingSphere
+          cell.visible = (c.x - x) ** 2 + (c.z - z) ** 2 < (r + 245) ** 2
+        }
+      return ready
+    },
+  }
+}

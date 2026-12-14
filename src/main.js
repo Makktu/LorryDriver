@@ -1,0 +1,486 @@
+import * as T from 'three'
+import { Climate } from './climate.js'
+import { lighting } from './lighting.js'
+import { rainfall } from './rain.js'
+import { sky, clamp } from './art.js'
+import { buildWorld } from './world.js'
+import { truck, traffic } from './vehicles.js'
+import { localRoads, liftAt, makeYards, wrap, route } from './map.js'
+import { start, drive, resetTruck, Dispatch } from './sim.js'
+import { Sound } from './audio.js'
+import { interfaceUI } from './ui.js'
+import { createCab } from './cab.js'
+
+import { texture, canvas as paint } from './art.js'
+
+const canvas = document.querySelector('#game')
+const renderer = new T.WebGLRenderer({
+  canvas,
+  antialias: true,
+  alpha: false,
+  powerPreference: 'high-performance',
+})
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = T.PCFShadowMap
+const scene = new T.Scene(),
+  camera = new T.PerspectiveCamera(54, 1, 0.09, 790)
+const dome = sky(scene)
+scene.fog = new T.FogExp2(0xd3e0e9, 0.00495)
+const ambient = new T.HemisphereLight(0xeaf3ff, 0xbcb6aa, 1.51)
+scene.add(ambient)
+const sun = new T.DirectionalLight(0xffe8cb, 2.84)
+sun.castShadow = true
+sun.shadow.mapSize.set(2048, 2048)
+Object.assign(sun.shadow.camera, { left: -53, right: 53, top: 53, bottom: -53, near: 1, far: 225 })
+sun.shadow.normalBias = 0.024
+sun.shadow.bias = -0.00016
+sun.shadow.radius = 1.75
+scene.add(sun, sun.target)
+const yards = makeYards(),
+  world = buildWorld(scene, yards),
+  lorry = truck(),
+  ai = traffic(scene, world.terrain)
+scene.add(lorry.root)
+const p = start(),
+  sound = new Sound(),
+  keys = new Set()
+function report(event, notice) {
+  sound.play(event)
+  if (notice) {
+    state.notice = notice
+    state.until = job.clock + (event === 'paid' ? 4 : 2.6)
+  }
+}
+const weather = new Climate(),
+  skyLight = lighting(scene, world, sun, ambient, dome),
+  rain = rainfall(scene)
+const job = new Dispatch(yards, report)
+const state = {
+  p,
+  job,
+  sound,
+  yards,
+  terrain: world.terrain,
+  world,
+  chassis: lorry.root,
+  weather,
+  keys,
+  nav: route(p.x, p.z, job.target, p.a, p.lift),
+  cab: false,
+  pause: '',
+  until: 0,
+}
+const ui = interfaceUI(state, action)
+await world.warm(p.x, p.z).catch(console.warn)
+world.update(p.x, p.z)
+const zone = new T.Mesh(
+  new T.PlaneGeometry(18, 8),
+  new T.MeshBasicMaterial({
+    color: 0xffc42c,
+    transparent: true,
+    opacity: 0.3,
+    depthWrite: false,
+    side: T.DoubleSide,
+  }),
+)
+const marker = new T.Sprite(
+  new T.SpriteMaterial({
+    map: texture(
+      paint(192, 216, (g) => {
+        g.fillStyle = '#151e29'
+        g.strokeStyle = '#ffd043'
+        g.lineWidth = 8
+        g.beginPath()
+        g.roundRect(14, 8, 164, 154, 35)
+        g.fill()
+        g.stroke()
+        g.fillStyle = '#ffd043'
+        g.beginPath()
+        g.moveTo(61, 176)
+        g.lineTo(131, 176)
+        g.lineTo(96, 208)
+        g.fill()
+        g.lineJoin = 'round'
+        g.beginPath()
+        for (const [x, y] of [
+          [96, 33],
+          [143, 58],
+          [143, 111],
+          [96, 138],
+          [49, 111],
+          [49, 58],
+          [96, 33],
+        ])
+          g.lineTo(x, y)
+        g.moveTo(49, 58)
+        g.lineTo(96, 84)
+        g.lineTo(143, 58)
+        g.moveTo(96, 84)
+        g.lineTo(96, 137)
+        g.moveTo(72, 46)
+        g.lineTo(119, 71)
+        g.lineTo(119, 90)
+        g.stroke()
+      }),
+    ),
+    depthWrite: false,
+    depthTest: false,
+    fog: false,
+  }),
+)
+marker.renderOrder = 30
+const corners = new T.Group()
+for (const s of [-1, 1])
+  for (const t of [-1, 1]) {
+    for (const k of [0, 1]) {
+      const bar = new T.Mesh(
+        new T.BoxGeometry(k ? 0.16 : 2, 0.095, k ? 2 : 0.16),
+        new T.MeshBasicMaterial({ color: 0xffc127 }),
+      )
+      bar.position.set((k ? 9 : 8) * s, 0, (k ? 3 : 4) * t)
+      corners.add(bar)
+    }
+  }
+scene.add(marker, zone, corners)
+const cabin = createCab(),
+  walkers = world.walkers
+ai.people = walkers.people
+let head = 0,
+  headPitch = 0
+function resize() {
+  renderer.setPixelRatio(
+    Math.min(1.5, devicePixelRatio, Math.sqrt(2800000 / (innerWidth * innerHeight))),
+  )
+  renderer.setSize(innerWidth, innerHeight)
+  camera.aspect = innerWidth / innerHeight
+  camera.updateProjectionMatrix()
+  if (state.pause) {
+    ui.modal(state.pause)
+    draw(0)
+  }
+}
+resize()
+window.addEventListener('resize', resize)
+let dragging = false,
+  orbit = 0,
+  tilt = 0,
+  camHeading = p.a,
+  lag = 0,
+  navTimer = 0,
+  signalAngle = 0
+canvas.onpointerdown = (e) => {
+  sound.start()
+  dragging = true
+  canvas.setPointerCapture(e.pointerId)
+}
+canvas.onpointermove = (e) => {
+  if (state.pause) return
+  if (state.cab) {
+    if (dragging) {
+      head = clamp(head + e.movementX * 0.0065, -1.92, 1.92)
+      headPitch = clamp(headPitch - e.movementY * 0.004, -0.48, 0.48)
+    } else if (e.pointerType === 'mouse') {
+      const u = (e.clientX / innerWidth) * 2 - 1
+      head = Math.sign(u) * clamp((Math.abs(u) - 0.29) / 0.69, 0, 1) * 1.62
+      headPitch = 0
+    }
+  } else if (dragging) {
+    orbit = clamp(orbit - e.movementX * 0.006, -Math.PI, Math.PI)
+    tilt = clamp(tilt + e.movementY * 0.012, -1.4, 6)
+  }
+}
+canvas.onlostpointercapture = () => {
+  dragging = false
+  head = headPitch = 0
+}
+canvas.ondblclick = () => (head = headPitch = 0)
+function pause(mode) {
+  keys.clear()
+  dragging = false
+  state.pause = mode
+  prev = performance.now()
+  ui.modal(mode)
+  sound.update(p, state.cab, !!mode)
+}
+function recover() {
+  const blockers = [...ai.cars, ...ai.people]
+  if (resetTruck(p, blockers, world)) return true
+  // A short cul-de-sac may have no clear slot. Try the closest depot approaches.
+  const distance = (y) => Math.hypot(y.x - p.x, y.z - p.z)
+  for (const yard of [...yards].sort((a, b) => distance(a) - distance(b))) {
+    if (distance(yard) > 150) continue
+    const test = { x: yard.x, z: yard.z }
+    if (resetTruck(test, blockers, world)) {
+      Object.assign(p, test)
+      return true
+    }
+  }
+  return false
+}
+function action(key) {
+  sound.start()
+  if (job.failed) {
+    if (key === 'enter') {
+      recover()
+      job.restart()
+      keys.clear()
+      camHeading = p.a
+      head = headPitch = orbit = tilt = 0
+      navTimer = 0
+      pause('')
+      report('air', 'New contract • Collect at ' + job.from.name)
+    }
+    return
+  }
+  if (key === 'conditions') {
+    head = headPitch = 0
+    pause('conditions')
+    return
+  }
+  if (key.startsWith('set-')) {
+    const [, setting, value] = key.split('-')
+    if (setting === 'time') {
+      weather.offset = (weather.offset + 1440 + Number(value) - weather.minutes) % 1440
+    } else weather[setting] = value
+    state.until = 0
+    weather.advance(0)
+    pause('')
+    return
+  }
+  if (key === 'escape' || key === 'menu') {
+    pause(state.pause && key !== 'menu' ? '' : 'menu')
+    return
+  }
+  if (key === 'offer' && state.pause === 'map') {
+    job.next()
+    ui.render()
+    ui.modal('map')
+    return
+  }
+  if (key === 'm') {
+    pause(state.pause === 'map' ? '' : 'map')
+    return
+  }
+  if (key === 'r' && !job.wait) {
+    const found = recover()
+    camHeading = p.a
+    navTimer = 0
+    pause('')
+    report('air', found ? 'Recovered to a clear lane' : 'No clear lane available')
+    return
+  }
+  if (state.pause) return
+  keys.add(key)
+  switch (key) {
+    case 'q':
+      head = headPitch = 0
+      break
+    case 'c':
+      state.cab = !state.cab
+      head = headPitch = orbit = tilt = 0
+      break
+    case 'e':
+      if (!job.interact(p))
+        report('', 'Stop inside the marked bay to ' + (job.loaded ? 'unload' : 'load'))
+      break
+    case 'z':
+    case 'x': {
+      const dir = key === 'z' ? -1 : 1
+      p.indicator = p.indicator === dir ? 0 : dir
+      signalAngle = 0
+      break
+    }
+    case 't':
+      weather.skip()
+      break
+    case 'g':
+      weather.nextWeather()
+      report('', 'Weather • ' + weather.mode)
+      break
+    case 'j':
+      weather.nextWiper()
+      report('', 'Wipers • ' + weather.wiper)
+      break
+    case 'l':
+      weather.nextLights()
+      report('', 'Headlights • ' + weather.lights)
+      break
+    case 'v':
+      sound.muted = !sound.muted
+      break
+    case 'h':
+      sound.play('horn')
+      break
+    case 'b':
+      if (!job.wait) {
+        p.park = !p.park
+        sound.play('air')
+      }
+      break
+    case 'f':
+      p.cruise = p.cruise || p.v < 2 ? 0 : p.v
+      if (!p.cruise) report('', p.v < 2 ? 'Accelerate to set cruise speed' : 'Cruise off')
+      break
+  }
+}
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return
+  const k = e.key.toLowerCase()
+  if (k === ' ' || k.startsWith('arrow')) e.preventDefault()
+  if (!e.repeat) action(k)
+})
+window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()))
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !state.pause) pause('menu')
+})
+window.addEventListener('blur', () => {
+  keys.clear()
+  if (!state.pause && p.metres > 0.1) pause('menu')
+})
+function cameraView(dt, sin, cos) {
+  if (state.cab) {
+    orbit = T.MathUtils.damp(orbit, head, 13, dt)
+    tilt = T.MathUtils.damp(tilt, headPitch, 13, dt)
+  } else if (!dragging) {
+    orbit = T.MathUtils.damp(orbit, 0, 5, dt)
+    tilt = T.MathUtils.damp(tilt, 0, 5, dt)
+  }
+  camHeading += wrap(p.a - camHeading) * (1 - Math.exp(-dt * 6.5))
+  const desired = state.cab ? 66 : 54 + Math.min(5, Math.abs(p.v) * 0.24)
+  camera.fov = Math.max(
+    desired,
+    (2 * Math.atan((Math.tan((desired * Math.PI) / 360) * 0.96) / camera.aspect) * 180) / Math.PI,
+  )
+  camera.updateProjectionMatrix()
+  if (state.cab) {
+    const yaw = orbit - 0.052,
+      pitch = -0.184 + Math.min(1, Math.abs(orbit)) * 0.103 + tilt + p.acc * 0.001
+    camera.fov = Math.min(96, Math.max(69, (Math.atan(1.18 / camera.aspect) * 360) / Math.PI))
+    camera.updateProjectionMatrix()
+    const f = 3.21 + 0.045 * (1 - Math.cos(yaw)),
+      l = 0.619 + 0.082 * Math.sin(yaw)
+    camera.position
+      .set(l, 2.49 + Math.sin(p.metres * 1.3) * 0.006, -f)
+      .applyQuaternion(lorry.root.quaternion)
+      .add(lorry.root.position)
+    camera.rotation.set(pitch, -yaw, p.steer * 0.005, 'YXZ')
+    camera.quaternion.premultiply(lorry.root.quaternion)
+    state.yaw = yaw
+    state.pitch = pitch
+  } else {
+    const ca = camHeading + orbit - 0.31 / (1 + Math.abs(p.v) * 0.17)
+    const high = !dragging && (p.v < 0 || yards.some((y) => y.inside(p.x, p.z, 3)))
+    lag = T.MathUtils.damp(lag, high ? (p.v < -0.1 ? 6.3 : 4.3) : 0, 4, dt)
+    camera.position.set(p.x - Math.sin(ca) * 12.65, 5.88 + tilt + lag, p.z + Math.cos(ca) * 12.65)
+    camera.position.y += world.terrain.height(camera.position.x, camera.position.z) + (p.lift ?? 0)
+    // Keep the chase camera below a passing soffit.
+    for (const r of localRoads(camera.position.x, camera.position.z, 8)) {
+      if (!r.profile) continue
+      for (const e of r.parts) {
+        const dx = camera.position.x - e.x,
+          dz = camera.position.z - e.z
+        const k = Math.max(0, Math.min(e.len, dx * e.dx + dz * e.dz))
+        if (Math.hypot(dx - k * e.dx, dz - k * e.dz) > r.w + 5) continue
+        const lift = liftAt(r, e.s + k)
+        if (lift > p.lift + 4)
+          camera.position.y = Math.min(
+            camera.position.y,
+            world.terrain.height(camera.position.x, camera.position.z) + lift - 1.25,
+          )
+      }
+    }
+    const ahead = 2.15 - lag * 0.75
+    camera.lookAt(p.x + sin * ahead, p.elevation + 2.66 - lag * 0.04, p.z - cos * ahead)
+  }
+  dome.position.copy(camera.position)
+}
+function draw(dt) {
+  const sin = Math.sin(p.a),
+    cos = Math.cos(p.a)
+  const pose = world.terrain.vehiclePose(p)
+  p.grade = pose.grade
+  p.elevation = pose.y
+  p.lights = weather.headlights
+  ai.sync(p, weather)
+  world.signals(ai.time())
+  rain.update(weather, p)
+  walkers.sync(p, job.clock)
+
+  sun.target.position.set(p.x + sin * 16, pose.y, p.z - cos * 16)
+
+  lorry.root.position.set(p.x, pose.y + 0.015, p.z)
+  lorry.root.rotation.set(pose.pitch, -p.a, pose.roll, 'YXZ')
+  lorry.update(dt, p.v, p.sideLoad / 3, p.acc, p.brake, p.blink, p.lights, weather.sweep)
+  const y = job.target,
+    [bx, bz] = y.bay,
+    d = Math.hypot(bx - p.x, bz - p.z)
+  corners.visible = zone.visible = d < 210
+  const pad = d < 210 ? world.terrain.height(bx, bz) : 0
+  corners.position.set(bx, pad + 0.085, bz)
+  corners.rotation.y = -y.a + Math.PI / 2
+  zone.position.set(bx, pad + 0.059, bz)
+  zone.rotation.set(-Math.PI / 2, corners.rotation.y, 0, 'YXZ')
+  zone.material.opacity = 0.29 + 0.08 * Math.sin(job.clock * 3)
+  zone.material.color.set(job.inBay ? 0x46ec99 : 0xffc42c)
+  const scale = clamp(d * 0.059, 1.5, 9)
+  marker.position.set(bx, pad + 3.4 + 0.13 * Math.sin(job.clock * 2.7) + scale * 0.57, bz)
+  marker.scale.set(scale, scale * 1.125, 1)
+  marker.visible = d < 185 && d > 10 && !job.inBay
+  cameraView(dt, sin, cos)
+  for (const child of lorry.root.children) if (child.isGroup || child.isMesh) child.visible = !state.cab
+  skyLight.update(state, camera, ai.cars)
+  skyLight.reflect(renderer, camera, state, [marker, zone, corners, rain.lines])
+  renderer.render(scene, camera)
+  skyLight.finish()
+  if (state.cab) {
+    for (const child of lorry.root.children) child.visible = true
+    cabin.render(renderer, scene, state, state.yaw, state.pitch)
+  }
+  ui.render()
+}
+let prev = performance.now(),
+  pausedFrame = false
+function frame(now) {
+  const realSeconds = Math.max(0, (now - prev) / 1000)
+  const dt = Math.min(realSeconds, 0.12)
+  prev = now
+  const ready = world.update(p.x, p.z)
+  const loading = document.getElementById('loading')
+  loading.hidden = ready
+  if (!ready) {
+    loading.textContent = world.stream.failed ? 'Retrying map download…' : 'Loading Coventry streets…'
+    requestAnimationFrame(frame)
+    return
+  }
+  if (!state.pause) {
+    weather.advance(realSeconds)
+    weather.wipe(dt)
+    if (weather.swish && state.cab) sound.play('swish')
+    const target = job.target
+    for (let left = dt; left > 0; left -= 1 / 60) {
+      const step = Math.min(left, 1 / 60),
+        a = p.a
+      job.update(step, p)
+      drive(step, p, keys, job, world, ai, report, weather)
+      if (job.failed) {
+        pause('failed')
+        break
+      }
+      walkers.update(step, p, ai.cars)
+      ai.update(step, p, ai.people, weather)
+      if (p.indicator) {
+        signalAngle += wrap(p.a - a) * p.indicator
+        if (signalAngle > 0.56 && Math.abs(p.steer) < 0.13) p.indicator = 0
+      }
+    }
+    if ((navTimer -= dt) <= 0 || job.target !== target) {
+      state.nav = route(p.x, p.z, job.target, p.a, p.lift)
+      navTimer = 0.12
+    }
+    sound.update(p, state.cab, !!state.pause, weather)
+    draw(dt)
+  } else if (!pausedFrame) draw(0)
+  pausedFrame = !!state.pause
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)

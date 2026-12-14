@@ -1,0 +1,168 @@
+import { district, origin, width, height } from './map.js'
+import { Terrain } from './terrain.js'
+
+const { manifest, pack } = district
+export const size = pack.size
+const key = (i, j) => i + ',' + j
+export const home = (x, z) => key(Math.floor(x / size), Math.floor(z / size))
+
+// Hosted builds request just the visible neighbourhood. The portable build
+// keeps compressed payloads in inert script tags and uses the same decoder.
+export async function readChunk(id) {
+  const tag = document.getElementById('map-' + id)
+  let bytes
+  if (tag) bytes = Uint8Array.from(atob(tag.textContent), (c) => c.charCodeAt(0))
+  else {
+    const res = await fetch('./coventry/' + id + '.bin', { signal: AbortSignal.timeout(15000) })
+    if (!res.ok) throw Error('Map tile ' + id + ' HTTP ' + res.status)
+    bytes = await res.arrayBuffer()
+  }
+  const unzip = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+  return new Response(unzip).json()
+}
+
+function distance(tile, x, z) {
+  return Math.hypot(
+    Math.max(0, Math.abs(tile.cx - x) - size / 2),
+    Math.max(0, Math.abs(tile.cz - z) - size / 2),
+  )
+}
+// Two rings. Fully built scene tiles have a one-tile data apron for long
+// buildings, attitude samples, party walls and roads crossing a seam.
+export function createStream(yards, create, load = readChunk) {
+  const terrain = new Terrain(origin, pack)
+  terrain.prepareYards(yards)
+  const raw = new Map(),
+    active = new Map(),
+    pending = new Map(),
+    retry = new Map()
+  const stats = { built: 0, released: 0, peak: 0, peakData: 0, failures: 0, buildMs: 0 }
+  let desired = [],
+    required = new Map(),
+    lastX = -1e6,
+    lastZ = -1e6,
+    work
+  function plan(x, z) {
+    lastX = x
+    lastZ = z
+    desired = []
+    const apron = new Map()
+    for (let i = Math.floor((x - 480) / size); i <= Math.floor((x + 480) / size); i++)
+      for (let j = Math.floor((z - 480) / size); j <= Math.floor((z + 480) / size); j++) {
+        const id = key(i, j)
+        if (!manifest[id]) continue
+        const t = {
+          id,
+          i,
+          j,
+          x: i * size,
+          z: j * size,
+          cx: (i + 0.5) * size,
+          cz: (j + 0.5) * size,
+          needs: [],
+        }
+        t.d = distance(t, x, z)
+        if (t.d > (active.has(id) ? 475 : 385)) continue
+        for (let a = i - 1; a <= i + 1; a++)
+          for (let b = j - 1; b <= j + 1; b++) {
+            const n = key(a, b)
+            if (manifest[n]) t.needs.push(n)
+          }
+        desired.push(t)
+      }
+    desired.sort((a, b) => a.d - b.d)
+    for (const t of desired) for (const n of t.needs) apron.set(n, manifest[n])
+    required = apron
+    const keep = new Set(desired.map((t) => t.id))
+    if (work && !keep.has(work.id)) {
+      work.cancel()
+      work = null
+    }
+    for (const [id, entry] of active)
+      if (!keep.has(id)) {
+        entry.dispose()
+        active.delete(id)
+        stats.released++
+      }
+    for (const [id, b] of raw)
+      if (!required.has(id)) {
+        terrain.release(...b.tile)
+        for (let k = 0; k < b.corrections.length; k += 2) terrain.corrections.delete(b.corrections[k])
+        raw.delete(id)
+      }
+    for (const id of retry.keys()) if (!required.has(id)) retry.delete(id)
+  }
+  function pump() {
+    for (const [id, file] of required) {
+      if (pending.size >= 6) break
+      if (raw.has(id) || pending.has(id) || retry.get(id) > performance.now()) continue
+      const task = load(file)
+        .then((b) => {
+          if (!required.has(id)) return
+          if (
+            !b.tile ||
+            b.tile[0] + '-' + b.tile[1] !== file ||
+            !Array.isArray(b.buildings) ||
+            !Array.isArray(b.corrections)
+          )
+            throw Error('Invalid tile ' + id)
+          terrain.register(b.tile)
+          const c = b.corrections
+          for (let k = 0; k < c.length; k += 2) terrain.corrections.set(c[k], c[k + 1] / 1000)
+          raw.set(id, b)
+          retry.delete(id)
+          stats.peakData = Math.max(raw.size, stats.peakData)
+        })
+        .catch((err) => {
+          console.warn(err)
+          stats.failures++
+          retry.set(id, performance.now() + 1500)
+        })
+        .finally(() => {
+          pending.delete(id)
+          pump()
+        })
+      pending.set(id, task)
+    }
+  }
+  function update(x, z, budget = 3) {
+    if (Math.hypot(x - lastX, z - lastZ) > 10) plan(x, z)
+    pump()
+    const start = performance.now()
+    do {
+      if (!work) {
+        const t = desired.find((t) => !active.has(t.id) && t.needs.every((n) => raw.has(n)))
+        if (!t) break
+        work = create(t, raw, terrain)
+      }
+      if (work.step()) {
+        active.set(work.id, work)
+        work = null
+        stats.built++
+        stats.peak = Math.max(stats.peak, active.size)
+      }
+    } while (performance.now() - start < budget)
+    stats.buildMs = performance.now() - start
+    return desired.every((t) => t.d > 170 || active.has(t.id))
+  }
+  async function warm(x, z) {
+    for (;;) {
+      update(x, z, 12)
+      if (desired.every((t) => active.has(t.id))) return
+      if (!pending.size && retry.size) throw Error('Map data unavailable')
+      if (pending.size) await Promise.race(pending.values())
+      else await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  }
+  return {
+    active,
+    raw,
+    terrain,
+    stats,
+    update,
+    warm,
+    get failed() {
+      return retry.size > 0
+    },
+  }
+}

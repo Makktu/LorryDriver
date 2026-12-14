@@ -1,0 +1,27 @@
+{
+  "name": "lorrydriver",
+  "version": "1.0.0",
+  "description": "Westway • A Three.js lorry simulator set around Willenhall, Coventry.",
+  "scripts": {
+    "test": "node --test",
+    "dev": "vite",
+    "build": "node scripts/build.js",
+    "preview": "vite preview",
+    "test:browser": "node scripts/browser.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "lucide": "^1.91.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0",
+    "prettier": "^3.10.2",
+    "vite": "^8.4.2"
+  }
+}

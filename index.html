@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>Westway • Coventry Lorry Simulator</title>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: #151e29;
+      }
+      canvas {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="loading" style="position:fixed;top:46%;width:100%;text-align:center;color:#ffd14d;font:600 18px system-ui;z-index:10">Loading Coventry streets…</div><div id="ui"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
