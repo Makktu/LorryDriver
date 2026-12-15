@@ -28,7 +28,7 @@ test('all roads have limits and UK phases never release both crossing approaches
 test('traffic stops before the Binley Road line, waits on red and amber and then moves off', () => {
   const ai = createTraffic(),
     c = ai.cars[0],
-    r = roads[704]
+    r = roads.find((r) => r.from === '164835811' && r.to === '26095029')
   const line = r.controls.find((e) => e.kind === 'signal' && !e.rev)
   const lane = journey(r, line.s - 37, false, rng(63))
   ai.cars.splice(1)

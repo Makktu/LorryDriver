@@ -1,3 +1,5 @@
+import { foulsCrossing, updateCrossings } from './railway.js'
+import { restriction } from './control.js'
 import { planRules, trafficRules } from './rules.js'
 import { catchment, journey } from './flow.js'
 import { graph, distance, along, wrap, P, shortest, spawn } from './map.js'
@@ -204,8 +206,10 @@ function drivingConditions({ wet = 0, rain = 0, fog = 0 } = {}) {
 }
 function safeSpeed(c, near, p, people, conditions) {
   const { pace, grip, extraGap } = conditions
+  const road = c.rules.road
+  const motorway = road?.motor
   let target =
-    c.max *
+    (road?.mainline ? c.desired : road?.slip ? (road.merge ? 22 : 16) : c.max) *
     pace *
     Math.max(0.65, 1 - Math.max(0, c.grade ?? 0) * (c.type === 'lorry' || c.type === 'bus' ? 3 : 1))
   const node = c.node
@@ -216,7 +220,50 @@ function safeSpeed(c, near, p, people, conditions) {
   target = Math.min(target, c.rules.cap)
   let clearance = c.rules.stop
   if (yieldAt(c, near, p)) clearance = Math.min(clearance, Math.max(0, node.delta - c.d - 12))
-  const obstacles = [p, ...near, ...people]
+  let obstacles = [p, ...near, ...people]
+  if (motorway) {
+    // Look ahead for slip bends and avoid treating a moving convoy as
+    // stationary obstacles. Test lateral conflicts on the planned path.
+    for (const d of [35, 75, 125, 185]) {
+      const a = c.lane.sample(c.s + d - 14),
+        b = c.lane.sample(c.s + d + 14)
+      const curvature = Math.abs(wrap(b.a - a.a)) / 28
+      if (curvature > 0.002)
+        target = Math.min(target, Math.sqrt((2.15 * grip) / curvature + 4 * grip * Math.max(0, d - 28)))
+    }
+    obstacles = obstacles.filter((b) => {
+      if (b.walker) return true
+      if (Math.abs((b.lift ?? 0) - (c.lift ?? 0)) > 3.8) return false
+      const dx = b.x - c.x,
+        dz = b.z - c.z
+      const along = dx * Math.sin(c.a) - dz * Math.cos(c.a)
+      if (road.merge && !b.rules?.road?.slip && Math.cos(b.a - c.a) > 0.75) {
+        const distance =
+          c.lane.events.find((e) => e.kind === 'limit' && e.t > c.s && e.r.mainline)?.t - c.s
+        const conflict = distance - road.taper * 0.67
+        const arrival = Math.max(0, conflict) / Math.max(9, c.v)
+        const separation = along + arrival * (b.v - c.v)
+        if (
+          conflict > 0 &&
+          conflict < 125 &&
+          Math.abs(separation) < Math.max(17, b.v * 1.4) &&
+          along > -80 &&
+          Math.abs(dx * Math.cos(c.a) + dz * Math.sin(c.a)) < 19
+        )
+          clearance = Math.min(clearance, Math.max(0, conflict - c.d - 12))
+      }
+      if (along <= 0 || along > 165 || Math.cos(b.a - c.a) < 0.93) return true
+      const q = c.lane.sample(c.s + along)
+      if (Math.hypot(q.x - b.x, q.z - b.z) > 2.75) return true
+      const free = Math.max(0, along - c.d - (b.d ?? 4) - 3 - extraGap)
+      target = Math.min(
+        target,
+        Math.sqrt(Math.max(0, b.v) ** 2 + 6 * grip * free),
+        Math.max(0, b.v + (free - c.v * (1.8 + extraGap * 0.2)) * 0.45),
+      )
+      return false
+    })
+  }
   // Test the whole swept path including changes in heading, rather than just a forward ray.
   const horizon = 8 + extraGap + c.v * 1.25 + (c.v * c.v) / (8 * grip)
   if (obstacles.length)
@@ -229,7 +276,7 @@ function safeSpeed(c, near, p, people, conditions) {
           clearance = Math.min(clearance, Math.max(0, d - 1.8 - extraGap))
           break
         }
-        if (b === p || b.walker) {
+        if (motorway || b === p || b.walker) {
           const future = { ...b, x: b.x + Math.sin(b.a) * b.v * t, z: b.z - Math.cos(b.a) * b.v * t }
           if (overlaps(q, future, gap)) clearance = Math.min(clearance, Math.max(0, d - 2.25 - extraGap))
         }
@@ -281,6 +328,8 @@ export function createTraffic(terrain) {
           d,
           s,
           v: 7,
+          desired:
+            { car: 31, estate: 30, van: 28, lorry: 25, bus: 24, bike: 30 }[type] - (id % 5) * 0.52,
           max: speed - random() * 1.4,
           lane: track,
           length: track.length,
@@ -339,12 +388,20 @@ export function createTraffic(terrain) {
       const rev = !r.oneway && (initial ? random() < 0.5 : random() < (inbound ? 0.75 : 0.25))
       const lane = journey(r, s, rev, random)
       const q = lane.sample(0)
+      if (foulsCrossing(q, 6)) continue
       if (
         cars.some((c) => Math.hypot(q.x - c.x, q.z - c.z) < 17 && Math.abs(q.lift - (c.lift ?? 0)) < 4)
       )
         continue
       const c = far[Math.floor(random() * far.length)]
-      Object.assign(c, q, { idle: false, s: 0, v: 5, length: lane.length, lane, node: null })
+      Object.assign(c, q, {
+        idle: false,
+        s: 0,
+        v: r.mainline ? Math.min(c.desired * 0.85, (restriction(r, s)?.limit ?? r.limits[0]) * 0.43) : 5,
+        length: lane.length,
+        lane,
+        node: null,
+      })
       break
     }
   }
@@ -354,6 +411,7 @@ export function createTraffic(terrain) {
   let conditions
   function update(dt, p, people = [], weather) {
     clock += dt
+    updateCrossings(clock, dt, p, cars)
     think -= dt
     if (think <= 0) {
       if (clock >= replenish) {
@@ -370,11 +428,15 @@ export function createTraffic(terrain) {
           c.near = []
           continue
         }
-        c.lane.extend?.(c.s + 70)
+        c.lane.extend?.(c.s + (c.v > 13 ? 250 : 80))
         const node = upcoming(c)
         if (c.node?.id !== node?.id) c.arrival = clock
         c.node = node
-        c.near = cars.filter((b) => b !== c && (b.x - c.x) ** 2 + (b.z - c.z) ** 2 < 48 ** 2)
+        c.near = cars.filter(
+          (b) =>
+            b !== c &&
+            (b.x - c.x) ** 2 + (b.z - c.z) ** 2 < (c.v > 13 || c.rules?.road?.motor ? 180 : 48) ** 2,
+        )
       }
       reserve(cars, owners, clock)
       for (const c of cars) {
@@ -389,6 +451,7 @@ export function createTraffic(terrain) {
           c.grade = terrain.vehiclePose(c, axle, axle, c.w * 0.8).grade
         }
         c.rules = trafficRules(c, p, clock, conditions.grip)
+        c.lane.planLane?.(c, [p, ...c.near])
         c.target = safeSpeed(c, c.near, p, walkers, conditions)
       }
       think = 0.1
@@ -421,14 +484,29 @@ export function createTraffic(terrain) {
         c.s = s
       }
       c.blink =
-        c.node &&
-        Math.abs(c.node.turn) > 0.47 &&
-        c.node.delta < 26 &&
-        c.node.delta > -4 &&
-        clock % 0.72 < 0.36
-          ? Math.sign(c.node.turn)
-          : 0
+        clock % 0.72 < 0.36 && c.lane.indicator?.(c.s)
+          ? c.lane.indicator(c.s)
+          : c.node &&
+              Math.abs(c.node.turn) > 0.47 &&
+              c.node.delta < 26 &&
+              c.node.delta > -4 &&
+              clock % 0.72 < 0.36
+            ? Math.sign(c.node.turn)
+            : 0
     }
   }
-  return { cars, update, time: () => clock }
+  function reset(time) {
+    clock = time
+    replenish = think = 0
+    origin = undefined
+    owners.clear()
+    for (const c of cars) {
+      c.idle = true
+      c.x = -1000 - 30 * c.id
+      c.z = -1000
+      c.v = 0
+      c.stoppedAt = null
+    }
+  }
+  return { cars, update, reset, time: () => clock }
 }

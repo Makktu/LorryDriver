@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { build } from 'vite'
 import { readFile, writeFile } from 'node:fs/promises'
 
@@ -15,15 +16,13 @@ const licences = await Promise.all(
   ),
 )
 const region = JSON.parse(await read('src/coventry.json'))
-const archives = await Promise.all(
-  [...Object.values(region.manifest), 'overview'].map(
-    async (id) =>
-      '<script type="application/octet-stream" id="map-' +
-      id +
-      '">' +
-      (await readFile('public/coventry/' + id + '.bin')).toString('base64') +
-      '</script>',
-  ),
+const archives = [...Object.values(region.manifest), 'overview'].map(
+  (id) =>
+    '<script type="application/octet-stream" id="map-' +
+    id +
+    '">' +
+    readFileSync('public/coventry/' + id + '.bin').toString('base64') +
+    '</script>',
 )
 const offline = html
   .replace('</head>', () => archives.join('') + '</head>')

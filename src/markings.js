@@ -54,17 +54,28 @@ export function markings(r, { owns, add, frame, heads, scene, levelAt, signs }) 
   }
   const wide = r.oneway && r.lanes >= 2 && r.w >= 3
   const lanes = wide ? Math.min(r.lanes, Math.floor((2 * r.w) / 2.4)) : 1
+  const taper = (s) => r.taper && (r.merge ? r.len - s : s) < r.taper
   if (!r.circle) {
-    for (let s = 2.2; s < r.len - 1; s += r.ring ? 7 : 6) {
-      if ((s < 5 && graph[r.from].length > 2) || (s > r.len - 5 && graph[r.to].length > 2)) continue
+    for (let s = 2.2; s < r.len - 1; s += r.mainline ? 12 : r.ring ? 7 : 6) {
+      if (!r.motor && ((s < 5 && graph[r.from].length > 2) || (s > r.len - 5 && graph[r.to].length > 2)))
+        continue
       if (!r.oneway && r.lanes > 1 && r.w >= 3.15)
         stripe(s, 0, 0.135, s < 22 || s > r.len - 22 ? 3.7 : 1.95)
-      if (wide) for (let i = 1; i < lanes; i++) stripe(s, ((2 * i) / lanes - 1) * r.w, 0.15, 2.35)
+      if (wide && !taper(s))
+        for (let i = 1; i < lanes; i++)
+          stripe(s, ((2 * i) / lanes - 1) * (r.motor ? r.w - 0.35 : r.w), 0.15, r.mainline ? 3 : 2.35)
     }
   }
-  if (r.ring || r.kind === 'trunk')
+  if (r.motor || r.ring || r.kind === 'trunk')
     for (let s = 0.9; s < r.len; s += 1.8)
-      for (const k of [-1, 1]) stripe(s, k * (r.w - 0.22), 0.13, 1.85)
+      for (const k of [-1, 1]) {
+        if (r.slip && (s < 18 || s > r.len - 18 || (taper(s) && k > 0))) continue
+        const l = k * (r.w - (r.motor ? 0.35 : 0.22))
+        const diverge = r.mainline && k < 0 && (s < r.splitLength || s > r.len - r.mergeLength)
+        if (!diverge || Math.floor(s / 1.8) % 2 === 0) stripe(s, l, r.motor ? 0.2 : 0.13, 1.85)
+        if (r.mainline && Math.floor(s / 1.8) % 6 === 0)
+          stripe(s, l + k * 0.21, 0.13, 0.23, 0, diverge ? 0x50ec95 : k < 0 ? 0xff4b37 : 0xffc130)
+      }
   for (const c of r.controls) {
     const { s, rev, kind } = c,
       dir = rev ? -1 : 1

@@ -1,3 +1,4 @@
+import { fuelColour, litres } from './fuel.js'
 import { pivots, windscreen } from './rain.js'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -70,13 +71,14 @@ function gauge(g, x, y, r, value, max, step, caption, red) {
   round(g, 0, 0, 8, '#292a2c')
   g.restore()
 }
-function cluster(screen, { p, weather }) {
+function cluster(screen, { p, weather, job }) {
   const { g } = screen
   g.fillStyle = '#080a0b'
   g.fillRect(0, 0, 1080, 430)
   const mph = Math.abs(p.v) * 2.23694
   gauge(g, 303, 242, 151, mph, 60, 10, 'MPH', 50)
   gauge(g, 777, 242, 151, p.rpm / 100, 30, 5, '×100 RPM', 23)
+  const colour = fuelColour(p.fuel, job.clock)
   gauge(g, 84, 148, 71, p.fuel, 100, 50, 'FUEL', 101)
   gauge(g, 84, 308, 71, 84, 120, 30, '°C', 110)
   gauge(g, 996, 148, 71, 8.3, 12, 3, 'BAR', 11)
@@ -101,9 +103,15 @@ function cluster(screen, { p, weather }) {
     legend(g, gradient(p.grade), 596, 119, 31, '#97daff')
   }
   legend(g, Math.round(mph), 540, 222, 91)
-  legend(g, 'MPH', 540, 281, 32, '#e2ded0')
-  legend(g, p.park ? 'P' : p.gear < 0 ? 'R' : 'A' + p.gear, 540, 339, 39, '#ffd891')
-  legend(g, p.lights ? '◉' : '', 465, 340, 48, '#69c4fc')
+  legend(g, 'MPH', 540, 276, 28, '#e2ded0')
+  legend(g, p.park ? 'P' : p.gear < 0 ? 'R' : 'A' + p.gear, 607, 273, 36, '#ffd891')
+  legend(g, p.lights ? '◉' : '', 476, 273, 40, '#69c4fc')
+  g.fillStyle = '#142029'
+  g.fillRect(430, 299, 220, 58)
+  legend(g, 'DIESEL', 478, 325, 24, colour)
+  legend(g, litres(p.fuel), 586, 325, 41, colour)
+  g.fillStyle = colour
+  g.fillRect(430, 351, p.fuel * 2.2, 6)
   for (const k of [-1, 1])
     legend(g, k === 1 ? '➜' : '⬅', 540 + k * 211, 49, 55, p.blink === k ? '#59ff76' : '#22302a')
   screen.tex.needsUpdate = true
@@ -117,7 +125,10 @@ function navigation(screen, state) {
   g.fillRect(0, 0, 394, 260)
   g.save()
   g.translate(0, 52)
-  mapDraw(g, 394, 168, p, nav, yards, job, false, null, { buildings: state.world.buildings })
+  mapDraw(g, 394, 168, p, nav, yards, job, false, null, {
+    buildings: state.world.buildings,
+    corridors: state.world.corridors,
+  })
   g.restore()
   const [arrow, name, dist] = instruction(p, nav, job)
   const symbol = {
@@ -463,13 +474,13 @@ export function createCab() {
       -0.045 * (1 - Math.cos(yaw)),
     )
     wheel.rotation.z = -p.steer * 8.4
-    if (job.clock - last > 0.045 || last < 0) {
+    if (job.clock - last > 0.045 || job.clock < last || last < 0) {
       cluster(instruments, state)
       navigation(sat, state)
       last = job.clock
     }
     renderer.shadowMap.autoUpdate = false
-    if (job.clock - mirrorTime > 0.046 || mirrorTime < 0) {
+    if (job.clock - mirrorTime > 0.046 || job.clock < mirrorTime || mirrorTime < 0) {
       for (const { target, rear, k } of mirrors) {
         if (k === 1 ? yaw < -0.45 : yaw > -0.24) continue
         const { position, quaternion } = state.chassis

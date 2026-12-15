@@ -21,13 +21,20 @@ const scene = new T.Scene()
 const w = buildWorld(scene, ys, read)
 import { roads, liftAt, along } from '../src/map.js'
 import { collide } from '../src/sim.js'
+import { laneOffset } from '../src/motorways.js'
+const motor = process.argv.includes('--motorways')
 const bad = new Map()
-for (const r of roads.filter(
-  (r) => r.ring || r.name === 'Fairfax Street' || r.name === 'Cox Street' || r === roads[4972],
+for (const r of roads.filter((r) =>
+  motor
+    ? r.motor
+    : r.ring ||
+      r.name === 'Fairfax Street' ||
+      r.name === 'Cox Street' ||
+      (r.from === '25712211' && r.to === '25712215'),
 )) {
   for (let s = 0; s < r.len; s += 1) {
-    for (const side of r.ring ? [-1, 1] : [0]) {
-      const [x, z, a] = along(r, s, r.w * 0.46 * side)
+    for (const side of motor ? Array.from({ length: r.lanes }, (_, i) => i) : r.ring ? [-1, 1] : [0]) {
+      const [x, z, a] = along(r, s, motor ? laneOffset(r, side) : r.w * 0.46 * side)
       if (!w.update(x, z)) await w.warm(x, z)
       const lift = liftAt(r, s)
       const hit = w.obstaclesAt(x, z).find((b) => collide({ x, z, a, lift }, b))
@@ -36,4 +43,4 @@ for (const r of roads.filter(
   }
 }
 assert.deepEqual([...bad], [])
-console.log('All Ring Road lanes and selected passages clear')
+console.log(motor ? 'Motorway lanes and slips clear' : 'All Ring Road lanes and selected passages clear')

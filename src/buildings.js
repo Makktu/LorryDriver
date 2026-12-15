@@ -1,3 +1,4 @@
+import { inscription } from './heritage.js'
 import { landmark, decorate, facade } from './landmarks.js'
 import * as T from 'three'
 import { structures, localGreen, nearby } from './map.js'
@@ -17,7 +18,7 @@ export function footprintIndex(buildings, tile) {
   const index = new Map(),
     shared = new Set(),
     seams = new Set()
-  const key = (x, z) => Math.floor(x / 20) * 1000 + Math.floor(z / 20)
+  const key = (x, z) => Math.floor(x / 20) * 10000 + Math.floor(z / 20)
   for (const [, , , , ring] of buildings) {
     const xx = ring.map((p) => p[0]),
       zz = ring.map((p) => p[1])
@@ -84,7 +85,8 @@ export function* town(
   terrain,
   buildings,
   { built, shared },
-  { brick, tile },
+  { brick, tile, stucco },
+  cover,
 ) {
   const batches = new Map()
   function batch(x, z, mat) {
@@ -95,9 +97,9 @@ export function* town(
   const tint = new T.Color()
   function triangle(m, col, ...vertices) {
     tint.set(col)
-    for (const [x, y, z, u, v] of vertices) {
+    for (const [x, y, z, u, v, shade = 1] of vertices) {
       m.pos.push(x, y, z)
-      m.colour.push(tint.r, tint.g, tint.b)
+      m.colour.push(tint.r * shade, tint.g * shade, tint.b * shade)
       m.uv.push(u, v)
     }
   }
@@ -111,11 +113,19 @@ export function* town(
       pick = (a) => a[Math.floor(rand() * a.length)]
     const x = ring.reduce((a, p) => a + p[0], 0) / ring.length,
       z = ring.reduce((a, p) => a + p[1], 0) / ring.length
-    const datum = terrain.height(x, z)
+    // The Pump Rooms extend downhill towards the river. Set the entrance
+    // to Parade level and carry the foundation down to the rear gardens.
+    const datum = id === 518811133 ? terrain.height(5882, 31465) : terrain.height(x, z)
     const foundation = Math.min(datum, ...ring.map(([u, v]) => terrain.height(u, v))) - 0.38
     const street = nearby(x, z)
     street.p ??= [x, z]
-    const wall = batch(x, z, brick),
+    const regency =
+      Math.abs(x - 5800) < 470 &&
+      Math.abs(z - 31000) < 680 &&
+      ['house', 'residential', 'apartments', 'terrace', 'retail', 'yes'].includes(type) &&
+      id % 5 !== 0
+    const shop = type === 'retail' || type === 'commercial'
+    const wall = batch(x, z, regency || id === 231939580 || id === 518811133 ? stucco : brick),
       roof = batch(x, z, tile)
     const loop = ring.map((p) => new T.Vector2(...p))
     if (!T.ShapeUtils.isClockWise(loop)) loop.reverse()
@@ -140,8 +150,14 @@ export function* town(
     const span = Math.max(...distances) - mid
     const depth = ([u, v]) => u * nx + v * nz - mid
     const garage = ['garages', 'garage', 'service', 'shed'].includes(type)
-    const home = ['house', 'residential'].includes(type)
-    const floors = levels || (garage ? 1 : home ? 2 : type === 'apartments' ? 3 : 1)
+    const home = ['house', 'residential', 'terrace', 'semidetached_house', 'detached'].includes(type)
+    const barn =
+      ['barn', 'farm_auxiliary', 'cowshed', 'stable', 'sty', 'agricultural'].includes(type) ||
+      (['yes', 'industrial', 'warehouse', 'shed'].includes(type) &&
+        span > 3 &&
+        cover?.(x, z) === 'farmyard')
+    const floors =
+      levels || (garage ? 1 : regency ? 3 : home || shop ? 2 : type === 'apartments' ? 3 : 1)
     const raised = structures.passages[id]
     const base = raised
       ? Math.max(5.3, Math.max(...ring.map(([u, v]) => terrain.height(u, v))) - datum + 5.1)
@@ -181,13 +197,31 @@ export function* town(
       feature?.[0] ??
       Math.max(
         raised ? (type === 'roof' ? base + 0.35 : base + 3.1) : 0.28,
-        garage ? 2.55 : home ? floors * 2.8 + 0.14 : Math.max(4.4, floors * 3.35),
+        barn ? 5.1 : garage ? 2.55 : home ? floors * 2.8 + 0.14 : Math.max(4.4, floors * 3.35),
       )
-    const pitch = !raised && home && span < 8 ? Math.min(0.48, 2.5 / span) : 0
+    const pitch =
+      barn && !raised && span > 0
+        ? Math.min(0.32, 3.8 / span)
+        : !feature && !raised && home && span < 8
+          ? Math.min(0.48, 2.5 / span)
+          : 0
     const top = (p) => h + pitch * (span - Math.abs(depth(p)))
-    const colour = feature?.[1] ?? (garage ? 0xb19078 : pick(clays)),
-      cap = garage ? 0x54585b : pick(slates)
-    if (feature) decorate(frame, id, x, z, front, datum, h, colour)
+    const colour =
+        feature?.[1] ??
+        (barn
+          ? pick([0xbe7553, 0x859284, 0x938270, 0xad6749])
+          : garage
+            ? 0xb19078
+            : regency
+              ? pick([0xfff7e4, 0xffefda, 0xf6e7d4, 0xede9df])
+              : pick(clays)),
+      cap = barn ? pick([0x485a4a, 0x8a5a4a, 0x777f84]) : garage ? 0x54585b : pick(slates)
+    if (feature) {
+      decorate(frame, id, x, z, front, datum, h, colour)
+      inscription(frame, id, datum, (text, u, y, v, w, a) =>
+        panel(scene, signTex(text, '#23373e', '#ffeac1', 896), u, y, v, w, Math.min(0.84, w * 0.16), a),
+      )
+    }
     const triangles = open ? [] : T.ShapeUtils.triangulateShape(loop, [])
     const roofPoint = (p) => [p[0], datum + top(p), p[1], (p[0] * nz - p[1] * nx) / 5, depth(p) / 3]
     for (const tri of triangles) {
@@ -205,7 +239,7 @@ export function* town(
         const rim = ([u, v], scale, y) => [
           8376 + (u - 8376) * scale,
           datum + y,
-          2270 + (v - 2270) * scale,
+          13520 + (v - 13520) * scale,
           u / 6,
           v / 6,
         ]
@@ -241,7 +275,7 @@ export function* town(
       function vertex(t, up) {
         const v = p.map((x, i) => x + t * (q[i] - x)),
           y = up ? datum + top(v) : raised ? datum + base : foundation
-        return [v[0], y, v[1], (t * w) / 6, y / 2.8]
+        return [v[0], y, v[1], (t * w) / 6, y / 2.8, up ? 1 : 0.59]
       }
       for (let j = 1; j < breaks.length; j++) {
         const l = breaks[j - 1],
@@ -258,6 +292,18 @@ export function* town(
       }
       if (feature || f.party || w < 2.4 || raised) continue
       const { box, pt } = frame(cx, cz, a, datum)
+      if (barn) {
+        box(0, h - 0.16, 0.08, w, 0.32, 0.33, 0x39453c)
+        for (let j = -w / 2 + 0.25; j < w / 2; j += 3.5) box(j, h / 2, 0.08, 0.16, h, 0.23, 0x4e5650)
+        if (f === front && w > 4.5) {
+          const d = Math.min(w * 0.8, 7)
+          box(0, 2.2, 0.19, d, 4.42, 0.2, 0x2d413d)
+          for (const k of [-1, 1])
+            box(k * d * 0.245, 2.2, 0.36, d * 0.43, 0.15, 0.1, 0x91937e, 'box', 0, k * 0.69)
+          box(0, 2.2, 0.34, 0.13, 4.4, 0.13, 0xbdb297)
+        } else if (w > 5) box(0, 3.9, 0.15, w * 0.89, 0.65, 0.12, 0x7e9898, 'glass')
+        continue
+      }
       if (garage) {
         const n = Math.max(1, Math.floor(w / 2.7))
         if (f === front)
@@ -269,11 +315,40 @@ export function* town(
       if (home && Math.abs(Math.cos(a - front.a)) < 0.8) continue
       box(0, h - 0.09, 0.06, w, 0.18, 0.24, 0xe6dac6)
       box(0, h + 0.02, 0.15, w, 0.135, 0.18, 0x393837)
+      const retail = shop && f === front && w >= 4 && w < 48
+      const fascia = pick([0x215150, 0x803732, 0x273a56, 0x504052, 0x39473a])
+      if (retail) {
+        box(0, 1.42, 0.12, w - 0.24, 2.54, 0.24, fascia)
+        const panes = Math.ceil(w / 2.65)
+        for (let j = 0; j < panes; j++) {
+          const u = ((j + 0.5) * w) / panes - w / 2
+          box(u, 1.43, 0.26, w / panes - 0.28, 1.93, 0.1, 0x82adb8, j % 2 ? 'litWindow' : 'glass')
+          box(u, 2.1, 0.33, w / panes - 0.22, 0.075, 0.09, fascia)
+        }
+        box(0, 2.99, 0.28, w, 0.88, 0.62, fascia)
+        box(0, 3.47, 0.34, w, 0.1, 0.82, 0xe7d6b2)
+        if (id % 3 === 0) {
+          box(0, 2.62, 0.76, w - 0.3, 0.12, 1.18, fascia, 'box', 0.23)
+          box(0, 2.43, 1.32, w - 0.3, 0.2, 0.1, fascia)
+        }
+      }
+      if (regency && f === front) {
+        box(0, h + 0.26, 0.04, w, 0.53, 0.47, 0xeee4d6)
+        box(0, h + 0.54, 0.07, w, 0.14, 0.68, 0xfffaee)
+        box(0, 3.04, 0.1, w, 0.22, 0.48, 0xfff4e6)
+        if (w >= 4 && w < 25 && floors > 1) {
+          box(0, 3.22, 0.42, w, 0.16, 0.95, 0xfff4e6)
+          for (const height of [3.4, 4.16]) box(0, height, 0.85, w, 0.07, 0.09, 0x263039)
+          const bars = Math.ceil(w / 0.45)
+          for (let j = 0; j <= bars; j++)
+            box(w * (j / bars - 0.5), 3.75, 0.85, 0.055, 0.9, 0.06, 0x263039)
+        }
+      }
       const n = Math.max(1, Math.round(w / 3))
       for (let i = 0; i < n; i++) {
         const u = w * ((i + 0.5) / n - 0.5),
           b = Math.min((w / n) * 0.68, home ? 2 : 2.45)
-        for (let level = 0; level < floors; level++) {
+        for (let level = retail ? 1 : 0; level < floors; level++) {
           const y = (h / floors) * (level + 0.54)
           if (!level && f === front && i === 0) {
             box(u, 1.14, 0.08, 1.32, 2.28, 0.14, 0xe7dfd2)
@@ -294,15 +369,15 @@ export function* town(
       }
       if (f !== front) continue
       if (name && w > 4.5) {
-        const [px, pz] = pt(0, 0.29)
+        const [px, pz] = pt(0, retail ? 0.62 : 0.29)
         panel(
           scene,
-          signTex(name.toUpperCase(), '#18384a', '#f8edda', 864),
+          signTex(name.toUpperCase(), retail ? '#' + fascia.toString(16) : '#18384a', '#f8edda', 864),
           px,
-          datum + Math.min(h - 0.7, 3.28),
+          datum + (retail ? 3 : Math.min(h - 0.7, 3.28)),
           pz,
           Math.min(w - 0.4, 10),
-          0.95,
+          retail ? 0.77 : 0.95,
           a,
         )
       }

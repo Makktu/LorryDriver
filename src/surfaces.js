@@ -1,15 +1,16 @@
+import { forecourts } from './heritage.js'
 import * as T from 'three'
 import { graph, liftAt, width, height } from './map.js'
 import { size } from './stream.js'
 
 // Indexed patches use absolute vertices so adjacent batches share a texture
 // origin and the reflection pass can project them with the same matrix.
-export function surfaceMaterials(grass, stone, asphalt, wearMap) {
+export function surfaceMaterials(grass, stone, asphalt, wearMap, paving) {
   const material = (color, map) => new T.MeshLambertMaterial({ color, map, side: T.DoubleSide })
-  const grassMat = material(0x849e59, grass),
-    foot = material(0xb3b1af, stone)
+  const grassMat = material(0x87a65d, grass),
+    foot = material(0xb6b2a9, paving)
   const edge = material(0xeee6d6, stone),
-    road = material(0x636569, asphalt)
+    road = material(0x5b5e64, asphalt)
   const concrete = material(0xa4a29b, stone)
   const wear = new T.MeshBasicMaterial({
     map: wearMap,
@@ -18,18 +19,19 @@ export function surfaceMaterials(grass, stone, asphalt, wearMap) {
     depthWrite: false,
   })
   wearMap.channel = 1
-  return { grassMat, foot, edge, road, concrete, wear }
+  return { shoulder: material(0x505559, asphalt), grassMat, foot, edge, road, concrete, wear }
 }
 export function* surfaces(
   scene,
   terrain,
   ground,
   cells,
-  { grassMat, foot, edge, road, concrete, wear },
+  { shoulder, grassMat, foot, edge, road, concrete, wear },
   yards,
   roads,
   tile,
   owns,
+  country,
 ) {
   const batches = new Map()
   function batch(x, z, mat, order) {
@@ -41,7 +43,7 @@ export function* surfaces(
   function point(b, x, z, lift, u = 0.5) {
     const level = terrain.height(clamp(x, width), clamp(z, height))
     b.pos.push(x, level + lift, z)
-    const repeat = b.mat === grassMat ? 9 : 6
+    const repeat = b.mat === grassMat ? 10 : b.mat === foot ? 4 : 6
     b.uv.push(x / repeat, z / repeat)
     if (b.mat === road) b.stripe.push(u, 0.5)
   }
@@ -63,6 +65,17 @@ export function* surfaces(
       point(grass, x + (i * size) / div, z + (j * size) / div, -0.12)
       if (i && j) grass.indices.push(k - div - 2, k - 1, k, k - div - 2, k, k - div - 1)
     }
+  }
+  for (const [u, v, a, w, d] of forecourts) {
+    if (!owns(u, v)) continue
+    const b = batch(u, v, foot, -12),
+      s = Math.sin(a),
+      c = Math.cos(a)
+    grid(b, Math.ceil(w), Math.ceil(d), (i, j) => {
+      const dx = (i - 0.5) * w,
+        dz = (j - 0.5) * d
+      point(b, u + c * dx + s * dz, v - s * dx + c * dz, -0.077)
+    })
   }
   for (const y of yards) {
     const b = batch(y.x, y.z, concrete, -9)
@@ -105,10 +118,14 @@ export function* surfaces(
   ]) {
     for (const r of roads) {
       yield
-      const w = r.w + extra
+      const verge = country && !r.motor && !r.profile && !r.ring
+      if ((r.motor || verge) && mat === edge) continue
+      const pavement = (x, z) =>
+        (r.motor || verge) && mat === foot ? batch(x, z, shoulder, -13) : batch(x, z, mat, order)
+      const w = r.w + (verge && mat === foot ? 0.54 : extra)
       for (const { x, z, dx, dz, len, s: start } of r.parts) {
         if (!owns(x + (dx * len) / 2, z + (dz * len) / 2)) continue
-        const b = batch(x, z, mat, order)
+        const b = pavement(x, z)
         grid(b, Math.ceil((2 * w) / 1.55), Math.ceil(len / 1.55), (u, v) => {
           const l = (u * 2 - 1) * w,
             s = v * len
@@ -118,7 +135,7 @@ export function* surfaces(
       for (const [i, [x, z]] of r.points.entries()) {
         if (!owns(x, z)) continue
         const raised = join(r, i)
-        const b = batch(x, z, mat, order)
+        const b = pavement(x, z)
         // Winding matches the strips. Discs close the gaps on tight bends.
         grid(b, 18, Math.ceil(w / 1.55), (u, v) => {
           const a = u * 2 * Math.PI

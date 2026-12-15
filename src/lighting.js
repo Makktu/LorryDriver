@@ -107,18 +107,21 @@ export function lighting(scene, world, sun, ambient, dome) {
     horizon.lerp(new T.Color(0xf39467), dusk * (1 - cloud) * 0.58)
     scene.fog.color.copy(horizon)
     u.horizon.value.copy(horizon)
-    scene.fog.density = 0.0049 + fog * 0.025 + cloud * 0.0014 + (1 - day) * 0.0017
-    ambient.color.copy(mix(0x698dd2, 0xeaf3ff, day))
-    ambient.groundColor.copy(mix(0x595370, 0xbcb6aa, day))
+    scene.fog.density = 0.00395 + fog * 0.025 + cloud * 0.0014 + (1 - day) * 0.0017
+    ambient.color.copy(mix(0x698dd2, 0xdceaff, day))
+    ambient.groundColor.copy(mix(0x595370, 0xbba895, day))
     ambient.intensity = 0.49 + day * (1.04 + cloud * 0.33)
     sun.color.copy(mix(0x88baff, 0xffebd6, day)).lerp(new T.Color(0xff9163), dusk * 0.93)
-    sun.intensity = (0.32 + day * 2.45) * (1 - dusk * 0.48) * (1 - cloud * 0.93)
+    sun.intensity = (0.32 + day * 2.65) * (1 - dusk * 0.48) * (1 - cloud * 0.93)
     const sunSide = height >= 0 ? 1 : -1
     sun.position
       .set(sunSide * angular, Math.max(0.17, Math.abs(height) * 0.96), sunSide * 0.47)
       .normalize()
       .multiplyScalar(117)
       .add(sun.target.position)
+    world.ruralUniforms.rippleTime.value = elapsed
+    world.ruralUniforms.skyTint.value.copy(horizon)
+    world.clock.update(w.minutes, w.lamps)
     world.windows.emissiveIntensity = (1 - day) * 1.07 + w.lamps * 0.11
     const locals = world.lamps
       .filter((l) => distance(l, p) < 185 ** 2)

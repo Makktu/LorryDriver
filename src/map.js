@@ -1,3 +1,6 @@
+import { MotorwayControl, delay } from './control.js'
+import { configureMotorways } from './motorways.js'
+import signs from './rules.json' with { type: 'json' }
 import structures from './structures.json' with { type: 'json' }
 export { structures }
 import data from './coventry.json' with { type: 'json' }
@@ -5,11 +8,37 @@ import data from './coventry.json' with { type: 'json' }
 // British National Grid metres. Local X increases east, Z increases south.
 export { data as district }
 export const { width, height, buildingCount, green, origin, timestamp } = data
+export const towns = [
+  ['Coventry', 7410, 18030],
+  ...data.places
+    .filter(([s]) => ['Rugby', 'Royal Leamington Spa', 'Nuneaton', 'Bedworth', 'Hinckley'].includes(s))
+    .map(([s, x, z]) => [s.replace('Royal ', ''), x, z]),
+]
+export function locality(x, z) {
+  let result = 'Warwickshire',
+    best = Infinity
+  for (const [town, u, v] of towns) {
+    const d = Math.hypot(x - u, z - v)
+    if (d < best && d < (town === 'Coventry' ? 6800 : town === 'Bedworth' ? 2800 : 3800)) {
+      best = d
+      result = town
+    }
+  }
+  return result
+}
 export const P = {},
   roads = [],
   edges = [],
   graph = {}
 for (const [id, name, metres, from, to, points, oneway] of data.roads) {
+  // Keep long straight rural spans inside the rendering tile's data apron.
+  for (let j = points.length - 1; j > 0; j--) {
+    const [x, z] = points[j - 1],
+      dx = points[j][0] - x,
+      dz = points[j][1] - z
+    const count = Math.ceil(Math.hypot(dx, dz) / 150)
+    for (let k = count - 1; k > 0; k--) points.splice(j, 0, [x + (dx * k) / count, z + (dz * k) / count])
+  }
   // The short link between the J8 merge and diverge has no street name.
   const ring =
     (metres === 7.4 && (name.startsWith('Ringway ') || name === 'A4053')) ||
@@ -21,6 +50,8 @@ for (const [id, name, metres, from, to, points, oneway] of data.roads) {
     exit: ring ? (['605774', '605784'].includes(to) ? '1' : data.exits[to]) : null,
     id,
     name,
+    ref: data.refs?.[id],
+    label: data.refs?.[id] && !name.includes(data.refs[id]) ? data.refs[id] + ' · ' + name : name,
     w: metres / 2,
     from,
     to,
@@ -29,6 +60,35 @@ for (const [id, name, metres, from, to, points, oneway] of data.roads) {
     parts: [],
     len: 0,
   }
+  r.mainline = r.kind === 'motorway'
+  r.slip = r.kind === 'motorway_link'
+  r.motor = r.mainline || r.slip
+  // Routing costs are estimated seconds per metre. Keep actual metres
+  // separate for freight payment, trip distance and turn countdowns.
+  const cruising = r.mainline
+    ? 56
+    : r.slip
+      ? 34
+      : ring
+        ? 36
+        : r.kind === 'trunk'
+          ? 48
+          : r.kind === 'primary'
+            ? 36
+            : r.kind === 'secondary'
+              ? 31
+              : r.kind === 'tertiary'
+                ? 26
+                : r.kind === 'living_street'
+                  ? 12
+                  : 20
+  const tags = signs.ways[id] ?? {}
+  const rate = (limit) => {
+    const posted = limit?.endsWith(' mph') ? parseFloat(limit) : Number(limit) * 0.621371
+    return 1 / (0.44704 * Math.min(cruising, posted || cruising))
+  }
+  r.cost = ['forward', 'backward'].map((dir) => rate(tags['maxspeed:' + dir] || tags.maxspeed))
+  if (tags.oneway === '-1') r.cost.reverse()
   P[from] = points[0]
   P[to] = points.at(-1)
   for (let i = 1; i < points.length; i++) {
@@ -46,14 +106,25 @@ for (const [id, name, metres, from, to, points, oneway] of data.roads) {
   ;(graph[from] ??= []).push([to, r])
   ;(graph[to] ??= []).push([from, r])
 }
+if (structures.classes.length === roads.length) configureMotorways(roads, graph, data.junctions)
 export const totalMetres = roads.reduce((sum, r) => sum + r.len, 0)
 export const opening = roads.find((r) => r.from === 'start' && r.to === 'rem')
 
 export const at = (e, s, l = 0) => [e.x + e.dx * s - e.dz * l, e.z + e.dz * s + e.dx * l]
 export function along(r, s, l = 0) {
-  const e = r.parts.find((e) => s <= e.s + e.len) || r.parts.at(-1)
+  // A single M6 section can be nearly nine kilometres long.
+  let lo = 0,
+    hi = r.parts.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1,
+      part = r.parts[mid]
+    if (s <= part.s + part.len) hi = mid
+    else lo = mid + 1
+  }
+  const e = r.parts[lo]
   return [...at(e, s - e.s, l), e.a]
 }
+export const control = new MotorwayControl(roads, along)
 export const spawn = along(opening, 13, -opening.w / 2)
 export const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
 export const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -102,6 +173,19 @@ export function localGreen(x, z, r = 0) {
       for (const area of parks.get(bucket(i, j)) ?? []) areas.add(area)
   return areas
 }
+// A lower road can be nearer in plan than the lane on the adjacent deck.
+// Test every neighbouring span before installing a solid median barrier.
+export function clearMedian(x, z, road, lift) {
+  for (const e of local.get(bucket(Math.floor(x / 64), Math.floor(z / 64))) ?? []) {
+    if (e.r === road) continue
+    const u = x - e.x,
+      v = z - e.z
+    const d = u * e.dx + v * e.dz
+    if (d < -7 || d > e.len + 7 || Math.abs(u * e.dz - v * e.dx) > e.r.w + 1) continue
+    if (Math.abs(liftAt(e.r, e.s + Math.max(0, Math.min(d, e.len))) - lift) < 3.8) return false
+  }
+  return true
+}
 export function nearby(x, z, skip) {
   return (
     search(x, z, skip, local.get(bucket(Math.floor(x / 64), Math.floor(z / 64))) ?? []) ?? {
@@ -134,8 +218,10 @@ function search(x, z, skip, list) {
 // Reverse Dijkstra reuses a destination tree as the lorry moves. The heap
 // and bounded cache avoid all-pairs path storage on large connected networks.
 const trees = new Map()
-export function shortest(start, end) {
-  if (!trees.has(end)) {
+export function shortest(start, end, fast = false) {
+  const live = fast === 'live'
+  const key = (live ? 'live:' + control.revision + ':' : fast ? 'time:' : 'metres:') + end
+  if (!trees.has(key)) {
     const dist = { [end]: 0 },
       via = {},
       heap = [[0, end]]
@@ -156,7 +242,8 @@ export function shortest(start, end) {
       if (d !== dist[k]) continue
       for (const [from, r] of graph[k]) {
         if (r.oneway && r.to !== k) continue
-        const next = d + r.len
+        const next =
+          d + r.len * (fast ? r.cost[+(r.from !== from)] : 1) + (live && r.control ? delay(r) : 0)
         if (next >= (dist[from] ?? Infinity)) continue
         dist[from] = next
         via[from] = { from, to: k, r }
@@ -169,15 +256,15 @@ export function shortest(start, end) {
       }
     }
     if (trees.size >= 12) trees.delete(trees.keys().next().value)
-    trees.set(end, { via, dist })
+    trees.set(key, { via, dist })
   }
-  const { via, dist } = trees.get(end)
+  const { via, dist } = trees.get(key)
   if (!(start in dist)) throw Error('Unconnected road ' + start)
   const path = []
   for (let k = start; k !== end; k = via[k].to) path.push(via[k])
-  return { path, len: dist[start] }
+  return { path, cost: dist[start], len: fast ? path.reduce((s, e) => s + e.r.len, 0) : dist[start] }
 }
-export function makeYards(random = Math.random) {
+export function makeYards(random = Math.random, layout) {
   // Metres along the imported section and side of road. These are fictional
   // gameplay overlays, selected for clearance from roads and building outlines.
   const opts = [
@@ -196,7 +283,13 @@ export function makeYards(random = Math.random) {
   // Sample only pre-cleared sites. The first is reachable straight ahead.
   const first = opts.shift(),
     sites = [first]
-  while (sites.length < 7) sites.push(...opts.splice(Math.floor(random() * opts.length), 1))
+  while (sites.length < 7) {
+    const i = layout
+      ? opts.findIndex((site) => site[4] === layout[sites.length])
+      : Math.floor(random() * opts.length)
+    if (i < 0) throw new Error('Unknown depot layout')
+    sites.push(...opts.splice(i, 1))
+  }
   sites.push(
     ['164835811', '26095029', 42, 1, 'Binley Exchange', true],
     ['117542828', '151030981', 177, -1, 'Progress Freight', true],
@@ -225,8 +318,32 @@ export function makeYards(random = Math.random) {
     ['13532469434', '13532469394', 42, -1, 'Flints Green Farm', true],
     ['21643972', '21643941', 42, -1, 'Canley Engineering', true],
     ['21259864', '21259859', 45, 1, 'Leaf Lane Logistics', true],
+    ['300303395', '316150248', 69, 1, 'Rugby \u00b7 Central', true, 'Rugby'],
+    ['900771821', '2294666072', 69, 1, 'Rugby \u00b7 Tech Park', true, 'Rugby'],
+    ['908885863', '3248243089', 42, -1, 'Rugby \u00b7 West', true, 'Rugby'],
+    ['276620237', '279600004', 51, 1, 'Rugby \u00b7 Hillmorton', true, 'Rugby'],
+    ['13048042770', '278782048', 60, 1, 'Rugby \u00b7 Brownsover', true, 'Rugby'],
+    ['470591848', '10862661939', 42, -1, 'Leamington Spa \u00b7 Central', true, 'Leamington Spa'],
+    ['8674406664', '620801876', 42, -1, 'Leamington Spa \u00b7 Queensway', true, 'Leamington Spa'],
+    ['516269575', '516269616', 51, -1, 'Leamington Spa \u00b7 Jenton', true, 'Leamington Spa'],
+    ['1455819579', '3274474149', 42, -1, 'Leamington Spa \u00b7 North', true, 'Leamington Spa'],
+    ['1221429075', '539068605', 42, -1, 'Leamington Spa \u00b7 Newbold', true, 'Leamington Spa'],
+    ['1614309869', '847346630', 42, -1, 'Nuneaton \u00b7 Central', true, 'Nuneaton'],
+    ['1677030390', '385347601', 42, -1, 'Nuneaton \u00b7 Tuttle Hill', true, 'Nuneaton'],
+    ['287103', '1682099334', 114, -1, 'Nuneaton \u00b7 Avenue', true, 'Nuneaton'],
+    ['31891300', '31891291', 240, -1, 'Nuneaton \u00b7 Eastboro', true, 'Nuneaton'],
+    ['694366150', '877040825', 150, 1, 'Nuneaton \u00b7 Heath End', true, 'Nuneaton'],
+    ['665615267', '489971369', 114, -1, 'Bedworth \u00b7 Colliery', true, 'Bedworth'],
+    ['11341944021', '11341944035', 60, -1, 'Bedworth \u00b7 Palmerston', true, 'Bedworth'],
+    ['148299271', '716453662', 42, -1, 'Bedworth \u00b7 Mile Tree', true, 'Bedworth'],
+    ['1264914246', '11341944065', 42, -1, 'Bedworth \u00b7 School Lane', true, 'Bedworth'],
+    ['1400947250', '878170020', 240, -1, 'Bedworth \u00b7 Mill Lane', true, 'Bedworth'],
   )
-  return sites.map(([from, to, s, side, name, compact = false], i) => {
+  sites.push(
+    ['16182589', '254980227', 339, -1, 'Hinckley · Watling', true, 'Hinckley'],
+    ['4678944337', '19747451', 51, -1, 'Hinckley · Rugby Rd', true, 'Hinckley'],
+  )
+  return sites.map(([from, to, s, side, name, compact = false, town = 'Coventry'], i) => {
     const span = compact ? 22 : 32,
       depth = compact ? 40 : 46
     const r = roads.find((r) => r.from === from && r.to === to)
@@ -241,6 +358,7 @@ export function makeYards(random = Math.random) {
     ]
     return {
       name,
+      town,
       compact,
       span,
       depth,
@@ -283,8 +401,11 @@ export function matchRoad(x, z, heading, previous) {
     const lift = liftAt(e.r, e.s + k)
     const delta = previous == null ? 0 : Math.abs(lift - previous)
     if (delta > 1) continue
-    const cost =
-      d + delta * 0.32 + (Number.isFinite(heading) ? 1 - Math.abs(Math.cos(heading - e.a)) : 0)
+    // A slip's centreline runs through lane one before the painted fork.
+    // Keep through drivers on the motorway until they cross its edge.
+    const alignment = Number.isFinite(heading) ? Math.cos(heading - e.a) : 1
+    const through = e.r.mainline && d < e.r.w - 0.25 && alignment > 0.91
+    const cost = d + delta * 0.32 + 1 - Math.abs(alignment) - (through ? e.r.w : 0)
     if (cost < score) {
       best = e
       score = cost
@@ -295,24 +416,28 @@ export function matchRoad(x, z, heading, previous) {
   m.outside = !best
   return m
 }
-export function route(x, z, yard, heading, level) {
+export function route(x, z, yard, heading, level, live = true) {
   const match = matchRoad(x, z, heading, level)
   const { r, s, p } = match,
     b = yard.r
   let best =
     r === b && (!r.oneway || s <= yard.s)
-      ? { len: Math.abs(s - yard.s), steps: [[r, s, yard.s]] }
-      : { len: Infinity }
+      ? { cost: Math.abs(s - yard.s) * r.cost[+(s > yard.s)], steps: [[r, s, yard.s]] }
+      : { cost: Infinity }
   for (const i of [r.from, r.to])
     for (const j of [b.from, b.to]) {
       if ((r.oneway && i === r.from) || (b.oneway && j === b.to)) continue
-      const { path, len } = shortest(i, j),
+      const { path, cost } = shortest(i, j, live && control.revision ? 'live' : true),
         u = i === r.from ? 0 : r.len,
         v = j === b.from ? 0 : b.len
-      const total = len + Math.abs(s - u) + Math.abs(v - yard.s)
-      if (total < best.len)
+      const total =
+        cost +
+        (live ? delay(r, s, u) : 0) +
+        Math.abs(s - u) * r.cost[+(s > u)] +
+        Math.abs(v - yard.s) * b.cost[+(v > yard.s)]
+      if (total < best.cost)
         best = {
-          len: total,
+          cost: total,
           steps: [
             [r, s, u],
             ...path.map(({ from, r }) => (from === r.from ? [r, 0, r.len] : [r, r.len, 0])),
@@ -322,16 +447,32 @@ export function route(x, z, yard, heading, level) {
     }
   const line = [[...p, undefined, match.lift]],
     turns = []
+  let disruption
   let total = 0,
     last
   for (const [rd, u, v] of best.steps) {
     if (Math.abs(u - v) < 0.001) continue
+    if (!disruption && live && rd.control && u < rd.control.end)
+      disruption = { event: rd.control, d: total + Math.max(0, rd.control.start - u) }
     const d = Math.sign(v - u),
       a = along(rd, u)[2] + (d < 0 ? Math.PI : 0)
-    if (last?.rd.ring && !rd.ring && last.rd.exit)
+    if (last?.rd.interchange && rd.mainline && last.rd.to === '337418') {
+      turns.push({ d: total, a: 0.45, name: 'Keep right · A46 Coventry' })
+    } else if (last?.rd.interchange && !rd.mainline) {
+      const { j, ref, destination } = last.rd.interchange
+      turns.push({
+        d: total,
+        a: -0.7,
+        name: [j, ref, destination.split(' / ')[0]].filter(Boolean).join(' · '),
+      })
+    } else if (last?.rd.slip && rd.mainline) {
+      turns.push({ d: total, a: last.rd.merge ? 0.42 : 0, name: 'Join ' + rd.ref })
+    } else if (last && rd.slip && (!last.rd.slip || (rd.join !== last.rd.join && rd.join))) {
+      turns.push({ d: total, a: wrap(a - last.a), name: rd.label })
+    } else if (last?.rd.ring && !rd.ring && last.rd.exit)
       turns.push({ d: total, a: -0.65, name: 'Ring Road · Exit ' + last.rd.exit })
-    else if (last && last.rd.name !== rd.name && !(last.rd.ring && rd.ring))
-      turns.push({ d: total, a: wrap(a - last.a), name: rd.ring ? 'Ring Road' : rd.name })
+    else if (last && !rd.slip && last.rd.name !== rd.name && !(last.rd.ring && rd.ring))
+      turns.push({ d: total, a: wrap(a - last.a), name: rd.ring ? 'Ring Road' : rd.label })
     for (let s = u; d * (v - s) > 0; s += d * 4) line.push([...along(rd, s), liftAt(rd, s)])
     total += Math.abs(v - u)
     line.push([...along(rd, v), liftAt(rd, v)])
@@ -348,6 +489,8 @@ export function route(x, z, yard, heading, level) {
     line: inYard ? [[x, z], yard.bay] : line,
     turn: turns[0] || turn,
     dist: inYard ? distance([x, z], yard.bay) : total + distance([x, z], p) + 22,
-    road: r.name,
+    disruption,
+    road: r.label,
+    motorways: [...new Set(best.steps.filter(([rd]) => rd.mainline).map(([rd]) => rd.ref))],
   }
 }

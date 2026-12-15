@@ -68,6 +68,7 @@ export function createStream(yards, create, load = readChunk) {
             const n = key(a, b)
             if (manifest[n]) t.needs.push(n)
           }
+        t.needs.push(...(district.extra?.[id] ?? []))
         desired.push(t)
       }
     desired.sort((a, b) => a.d - b.d)
@@ -155,6 +156,15 @@ export function createStream(yards, create, load = readChunk) {
     }
   }
   return {
+    reset() {
+      work?.cancel()
+      work = null
+      for (const entry of active.values()) entry.dispose()
+      stats.released += active.size
+      active.clear()
+      lastX = lastZ = -1e6
+      terrain.prepareYards(yards)
+    },
     active,
     raw,
     terrain,

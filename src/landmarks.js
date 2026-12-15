@@ -1,3 +1,4 @@
+import { heritage, crown, heritageFront, gothic } from './heritage.js'
 // OSM ways have positive IDs, relations negative. Heights in metres.
 // Towers and tracery are interpretations built from the town's shared meshes.
 const stone = 0xaa7860,
@@ -15,7 +16,7 @@ const features = new Map([
   [266185587, [12, 0x82929b]],
 ])
 export function landmark(id, type) {
-  return features.get(id) ?? (type === 'church' ? [9, 0xbd8c71] : null)
+  return heritage.get(id) ?? features.get(id) ?? (type === 'church' ? [9, 0xbd8c71] : null)
 }
 function steeple(frame, x, z, datum, a, h, w, col) {
   const height = h * 0.49
@@ -37,17 +38,18 @@ function steeple(frame, x, z, datum, a, h, w, col) {
   box(0, h + 1, 0, 1.55, 0.2, 0.2, 0xd6ac59)
 }
 export function decorate(frame, id, x, z, front, datum, h, col) {
-  if (id === -11528001) steeple(frame, 7565, 6764, datum, 0.18, 89.6, 10.5, col)
-  else if (id === 25312565) steeple(frame, 7507, 6699, datum, 0.15, 72, 8.4, col)
+  if (heritage.has(id)) return crown(frame, id, datum, h, col)
+  if (id === -11528001) steeple(frame, 7565, 18014, datum, 0.18, 89.6, 10.5, col)
+  else if (id === 25312565) steeple(frame, 7507, 17949, datum, 0.15, 72, 8.4, col)
   else if (id === 203134288) steeple(frame, x, z, datum, 0.1, 64, 6.2, col)
   else if (id === 25312607) {
-    const { box } = frame(7626, 6673, 0.15, datum)
+    const { box } = frame(7626, 17923, 0.15, datum)
     box(0, h + 0.3, 0, 29, 0.8, 83, bronze)
     box(0, h + 7, -31, 0.6, 15, 0.6, 0xc89747)
     box(0, h + 10, -31, 6, 0.55, 0.55, 0xc89747)
     for (let i = -4; i <= 4; i++) box(0, h + 0.8, i * 9, 29.5, 0.42, 0.58, trim)
   } else if (id === -1832945) {
-    const { box } = frame(8376, 2270, 0.62, datum)
+    const { box } = frame(8376, 13520, 0.62, datum)
     box(0, 0.4, 0, 72, 1, 107, 0x579850)
     for (let j = -5; j <= 5; j++) box(0, 0.92, j * 9.5, 69, 0.03, 9.5, j % 2 ? 0x508948 : 0x619f56)
   } else if (id === -2071021 || id === -3727101) {
@@ -60,6 +62,7 @@ export function decorate(frame, id, x, z, front, datum, h, col) {
   }
 }
 export function facade(box, id, w, h, col) {
+  if (heritage.has(id) && !gothic(id)) return heritageFront(box, id, w, h, col)
   const arena = id === -1832945,
     modern = id === 25312607 || arena || id === 266185587
   const ruined = id === -11528001

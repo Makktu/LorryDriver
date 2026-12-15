@@ -2,7 +2,7 @@
 import json,sys,osmium
 from collections import Counter
 from pyproj import Transformer
-m=json.load(open('src/coventry.json'))
+m=json.load(open('.checks/coventry.json'))
 ways={r[0] for r in m['roads']}
 points={tuple(p) for r in m['roads'] for p in r[5]}
 grid=Transformer.from_crs(4326,27700,always_xy=True)
@@ -26,6 +26,7 @@ class Rules(osmium.SimpleHandler):
         keys=('maxspeed','maxspeed:forward','maxspeed:backward','junction','lanes','lanes:forward','lanes:backward','turn:lanes','turn:lanes:forward','turn:lanes:backward','oneway')
         attrs={k:t[k] for k in keys if k in t and (k!='oneway' or t[k]=='-1')}
         if attrs:attributes[w.id]=attrs
-Rules().apply_file(sys.argv[1])
+for source in reversed(sys.argv[1:]): Rules().apply_file(source)
+nodes=list(dict.fromkeys(tuple(n) for n in nodes))
 print(Counter(n[2] for n in nodes),len(attributes))
 json.dump(dict(ways=attributes,nodes=nodes),open('src/rules.json','w'),separators=(',',':'))

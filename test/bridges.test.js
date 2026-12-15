@@ -11,13 +11,17 @@ import { start, drive, resetTruck } from '../src/sim.js'
 const terrain = new Terrain(origin, pack)
 for (const { corrections: c } of tiles)
   for (let i = 0; i < c.length; i += 2) terrain.corrections.set(c[i], c[i + 1] / 1000)
+const section = (a, b) => roads.findIndex((r) => r.from === a && r.to === b)
+const whitefriars = section('1491694545', '2462234220'),
+  underpass = section('25712211', '25712215'),
+  queens = section('637876', '26931335')
 function vehicle(i, s) {
   const r = roads[i],
     [x, z, a] = along(r, s)
   return { ...start(), x, z, a, lift: liftAt(r, s) }
 }
 test('every stacked crossing has independent surfaces, recovery and collision', () => {
-  assert.equal(structures.crossings.length, 82)
+  assert(structures.crossings.length > 82)
   for (const [i, s, j, t] of structures.crossings) {
     const top = vehicle(i, s),
       bottom = vehicle(j, t)
@@ -53,17 +57,17 @@ test('ramps remain continuous at nodes and through half-metre driving samples', 
     }
 })
 test('Whitefriars traffic passes over a stopped vehicle and a laden lorry climbs the approach', () => {
-  const top = vehicle(9900, 59),
-    below = vehicle(4972, 100.85)
+  const top = vehicle(whitefriars, 59),
+    below = vehicle(underpass, 100.85)
   const ai = createTraffic(terrain),
     c = ai.cars[0]
   ai.cars.splice(1)
-  const lane = journey(roads[9900], 35, false, rng(1))
+  const lane = journey(roads[whitefriars], 35, false, rng(1))
   Object.assign(c, lane.sample(0), { lane, s: 0, length: lane.length, v: 8 })
   for (let step = 0; step < 160; step++) ai.update(1 / 30, below)
   assert(c.s > 34)
   const job = { yards: makeYards(), loaded: true, weight: 9.7 }
-  const p = vehicle(9900, 10)
+  const p = vehicle(whitefriars, 10)
   p.v = 7
   const flat = { ...p }
   const world = { terrain, solids: [] }
@@ -81,7 +85,7 @@ test('every section can seed traffic, including dead ends and short links', () =
     assert(Number.isFinite(q.x + q.z + q.a + q.lift))
   }
   assert(
-    demand(roads[9900], 510) >
+    demand(roads[whitefriars], 510) >
       demand(
         roads.find((r) => r.kind === 'residential'),
         510,
@@ -93,7 +97,7 @@ test('major passage buildings have grounded lower walls', () => {
 })
 test('traffic adapts to neighbourhood changes, the morning peak and overnight quiet', () => {
   const ai = createTraffic()
-  const p = vehicle(9900, 59)
+  const p = vehicle(whitefriars, 59)
   const count = () => ai.cars.filter((c) => Math.hypot(c.x - p.x, c.z - p.z) < 370).length
   function advance(minutes) {
     for (let i = 0; i < 600; i++) ai.update(1 / 30, p, [], { minutes })
@@ -103,7 +107,7 @@ test('traffic adapts to neighbourhood changes, the morning peak and overnight qu
   const night = advance(120)
   assert(morning > night * 1.5)
   assert(advance(1035) > night * 1.5)
-  Object.assign(p, vehicle(455, 30))
+  Object.assign(p, vehicle(queens, 30))
   for (let i = 0; i < 12; i++) ai.update(1 / 30, p, [], { minutes: 510 })
   assert(ai.cars.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 210))
 })

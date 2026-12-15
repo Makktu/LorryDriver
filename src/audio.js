@@ -84,6 +84,15 @@ export class Sound {
       o.stop(t + len)
     }
     switch (type) {
+      case 'crossing':
+        note(920, 0.23, 0.22)
+        note(1230, 0.21, 0.19, 0.22)
+        break
+      case 'rail':
+        note(140, 0.39, 0.52, 0, 'noise')
+        note(620, 0.15, 0.33, 0.02, 'noise')
+        note(450, 0.13, 0.27, 0.14, 'noise')
+        break
       case 'swish':
         note(715, 0.49, 0.19, 0, 'noise')
         note(235, 0.19, 0.115, 0.028, 'noise')

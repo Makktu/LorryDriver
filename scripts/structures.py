@@ -5,7 +5,7 @@ from shapely import LineString, STRtree, Polygon, get_parts, union_all
 data=json.load(open('.checks/coventry.json'))
 roads=data['roads']
 ways={r[0] for r in roads}
-tags={w.id:dict(w.tags) for w in osmium.FileProcessor(sys.argv[1]).with_filter(
+tags={w.id:dict(w.tags) for source in reversed(sys.argv[1:]) for w in osmium.FileProcessor(source).with_filter(
     osmium.filter.EntityFilter(osmium.osm.WAY)) if w.id in ways}
 lines=[LineString(r[5]) for r in roads]
 index=STRtree(lines)

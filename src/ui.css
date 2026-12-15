@@ -703,3 +703,117 @@ h2 {
   background: #ffd1c5;
   box-shadow: 0 0 14px #f5412caa;
 }
+.actions select {
+  font: inherit;
+  background: #223346;
+  color: #ebf5ff;
+  border: 1px solid #42546a;
+  padding: 11px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.depot-start {
+  margin-top: 15px;
+  padding: 12px;
+  background: #0c1521;
+  border-radius: 12px;
+}
+.depot-start .actions {
+  margin: 9px 0;
+  gap: 6px;
+}
+.depot-start select {
+  min-width: 0;
+  flex: 1 1 120px;
+  padding: 9px 4px;
+  font-size: 14px;
+}
+.depot-start select + select {
+  flex: 2 1 164px;
+}
+.depot-start .primary {
+  padding: 10px;
+  font-size: 14px;
+}
+.depot-start p {
+  font-size: 13px;
+}
+#diesel {
+  position: absolute;
+  left: var(--pad);
+  bottom: calc(var(--pad) + 205px);
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 5px 13px;
+  padding: 9px 13px;
+  pointer-events: auto;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  background: #0c1929ed;
+  border: 1px solid #ffffff40;
+}
+#diesel span {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  font-weight: 700;
+  color: #e0ebef;
+}
+#diesel i {
+  height: 5px;
+  grid-column: 1/-1;
+  border-radius: 3px;
+  background: linear-gradient(90deg, currentColor var(--tank), #3b4855 var(--tank));
+}
+#diesel.critical {
+  border-color: #ff493c;
+  background: #470e11;
+}
+.cabin #diesel {
+  top: calc(var(--pad) + 94px);
+  bottom: auto;
+}
+@media (max-height: 560px), (max-width: 760px) {
+  #diesel {
+    bottom: calc(var(--pad) + 146px);
+    font-size: 13px;
+    padding: 5px 9px;
+  }
+}
+.dev-save {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #0c1521;
+}
+.dev-save .actions {
+  gap: 6px;
+  margin: 9px 0;
+}
+.dev-save button {
+  flex: 1 0 auto;
+  padding: 10px 7px;
+  gap: 5px;
+  font-size: 14px;
+}
+.dev-save svg {
+  width: 16px;
+  height: 16px;
+}
+.dev-save [aria-expanded='true'] {
+  color: var(--gold);
+}
+.dev-save p {
+  font-size: 13px;
+}
+.dev-save .error {
+  color: #ffad92;
+}
+.dev-save button:disabled {
+  opacity: 0.46;
+  cursor: default;
+}
+.save-sources {
+  border-top: 1px solid #ffffff24;
+  padding-top: 8px;
+}

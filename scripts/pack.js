@@ -6,7 +6,7 @@ import { Terrain } from '../src/terrain.js'
 const read = (p) => JSON.parse(readFileSync(p, 'utf8'))
 const source = read('.checks/coventry.json')
 const { origin, width, height, buildings, roads, ...rest } = source
-const folder = process.argv[2] ?? '.checks/region-tiles'
+const folder = process.argv[2] ?? '.checks/regional-tiles'
 const { files, ...pack } = read(folder + '/index.json')
 const size = pack.size
 const chunks = new Map()
@@ -24,12 +24,25 @@ for (const file of files) {
     j = (origin[1] - n) / size - 1
   chunks.set(i + ',' + j, { tile, buildings: [], corrections: [] })
 }
+const extra = {}
 const overview = { paths: [], names: [] }
 for (const building of buildings) {
   const [, , , name, points] = building
   const centre = [0, 1].map((axis) => points.reduce((s, p) => s + p[axis], 0) / points.length)
   const id = centre.map((v) => Math.floor(v / size)).join(',')
   chunks.get(id).buildings.push(building)
+  // A few large warehouses reach past the standard one-tile apron.
+  for (const [x, z] of points) {
+    const i = Math.floor(x / size),
+      j = Math.floor(z / size)
+    if (
+      Math.abs(i - Math.floor(centre[0] / size)) <= 1 &&
+      Math.abs(j - Math.floor(centre[1] / size)) <= 1
+    )
+      continue
+    const needs = (extra[id] ??= [])
+    if (!needs.includes(i + ',' + j)) needs.push(i + ',' + j)
+  }
   if (name) overview.names.push([name, ...centre])
 }
 for (const [id, b] of chunks) {
@@ -92,9 +105,9 @@ for (const [key, b] of chunks) {
 }
 // A separate, map-only layer. It never enters the active driving tile cache.
 const heights = []
-for (let z = 0; z <= height; z += 10)
-  for (let x = 0; x <= width; x += 10) heights.push(Math.round(terrain.survey(x, z) * 100))
-overview.step = 10
+for (let z = 0; z <= height; z += 25)
+  for (let x = 0; x <= width; x += 25) heights.push(Math.round(terrain.survey(x, z) * 100))
+overview.step = 25
 overview.heights = Buffer.from(Int16Array.from(heights).buffer).toString('base64')
 save('overview', overview)
 writeFileSync(
@@ -107,6 +120,7 @@ writeFileSync(
     roads,
     buildingCount: buildings.length,
     manifest,
+    extra,
     pack,
   }) + '\n',
 )

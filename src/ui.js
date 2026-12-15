@@ -1,3 +1,9 @@
+import { saveMenu } from './save-menu.js'
+import { pumpAt, fuelColour, price, litres } from './fuel.js'
+import { crossings } from './railway.js'
+import services from './services.json' with { type: 'json' }
+import forecourts from './forecourts.json' with { type: 'json' }
+import { controlModes } from './control.js'
 import { readChunk } from './stream.js'
 import './ui.css'
 import { weatherModes, wipeModes, lampModes } from './climate.js'
@@ -5,6 +11,9 @@ import {
   createIcons,
   Package,
   PackageCheck,
+  Save,
+  Download,
+  FolderOpen,
   Sun,
   Moon,
   CloudRain,
@@ -44,11 +53,26 @@ import {
   formatDist,
   mapScale,
 } from './nav.js'
-import { district, nearest, origin, width, height, route, buildingCount, totalMetres } from './map.js'
+import {
+  control,
+  towns,
+  locality,
+  district,
+  nearby,
+  origin,
+  width,
+  height,
+  route,
+  buildingCount,
+  totalMetres,
+} from './map.js'
 
 const icons = {
   Package,
   PackageCheck,
+  Save,
+  Download,
+  FolderOpen,
   Sun,
   Moon,
   CloudRain,
@@ -93,6 +117,8 @@ const bind = [
   ['Steer', 'A / D'],
   ['Air brake', 'Space'],
   ['Load or unload', 'E'],
+  ['Route to diesel / cancel', 'N'],
+  ['Refuel / stop pump', 'P'],
   ['Cab / follow', 'C'],
   ['Cab look', 'Mouse'],
   ['Centre view', 'Q'],
@@ -122,7 +148,7 @@ export function interfaceUI(state, action) {
  <button class="panel" title="Toggle sound (V)" aria-label="Toggle sound" id="sound" data-key="v"></button>
  <button class="panel" title="Pause and controls (Esc)" aria-label="Pause and controls" data-key="escape">${icon('Pause')}</button>
  </div>
- <div id="speed"><canvas id="dial"></canvas><div id="gear"></div><div id="limit" class="limit">30</div></div>
+ <button id="diesel" class="panel" data-key="n" title="N • Route to diesel or cancel"><span>DIESEL</span><b id="litres"></b><i></i></button><div id="speed"><canvas id="dial"></canvas><div id="gear"></div><div id="limit" class="limit">30</div></div>
  <div id="nav" class="panel" title="Open route map (M)" data-key="m"><div class="row" id="turn"></div><canvas id="mini"></canvas><div id="street" class="row"></div></div>
  <button class="panel" id="help" data-key="escape"><span><kbd>W A S D</kbd> Drive</span><span><kbd>C</kbd> Camera</span><span><kbd>M</kbd> Map</span><span><kbd>Esc</kbd> Menu</span></button>
  <div id="message"></div><div id="status"></div>
@@ -166,17 +192,18 @@ export function interfaceUI(state, action) {
               '-' +
               v +
               '" aria-pressed="' +
-              (weather[key] === v) +
+              ((key === 'traffic' ? control.mode : weather[key]) === v) +
               '">' +
-              v +
+              (key === 'traffic' && v === 'Clear' ? 'Normal traffic' : v) +
               '</button>',
           )
           .join('')
       m.innerHTML = `<div class="panel modal conditions" role="dialog" aria-modal="true">
-     <header class="row"><div><small>Coventry &nbsp; / &nbsp; ${weather.clock}</small><h2>Time and weather</h2></div><button data-key="escape" aria-label="Close">${icon('X')}</button></header>
-     <p>A full day takes five minutes of driving. Choose a setting to resume.</p>
+     <header class="row"><div><small>${locality(p.x, p.z)} &nbsp; / &nbsp; ${weather.clock}</small><h2>Time and weather</h2></div><button data-key="escape" aria-label="Close">${icon('X')}</button></header>
+     <p>Clock ×${weather.rate} · Towns and yards ×3 · Open roads and motorways ×15. Choose a setting to resume.</p>
      <h3>Time of day</h3><div class="row"><button data-key="set-time-360">Dawn</button><button data-key="set-time-720">Noon</button><button data-key="set-time-1080">Dusk</button><button data-key="set-time-1320">Night</button></div>
      <h3>Weather &nbsp; <kbd>G</kbd></h3><div class="row">${options('mode', weatherModes)}</div>
+     <h3>Motorway conditions</h3><div class="row">${options('traffic', controlModes)}</div>
      <h3>Wipers &nbsp; <kbd>J</kbd></h3><div class="row">${options('wiper', wipeModes)}</div>
      <h3>Headlights &nbsp; <kbd>L</kbd></h3><div class="row">${options('lights', lampModes)}</div>
      <div class="actions row"><button data-key="escape" class="primary">${icon('Play')}Resume</button></div></div>`
@@ -185,17 +212,40 @@ export function interfaceUI(state, action) {
     }
     const big = mode === 'map'
     m.innerHTML = `<div class="panel modal ${big ? 'large' : ''}" role="dialog" aria-modal="true">
-  <header class="row"><div><small>Westway Logistics &nbsp; / &nbsp; Coventry</small><h2>${big ? 'Coventry route map' : 'Drive paused'}</h2></div><button data-key="escape" title="Close" aria-label="Close">${icon('X')}</button></header>
+  <header class="row"><div><small>Westway Logistics &nbsp; / &nbsp; Coventry &amp; Warwickshire</small><h2>${big ? 'Regional route map' : 'Drive paused'}</h2></div><button data-key="escape" title="Close" aria-label="Close">${icon('X')}</button></header>
   ${
     big
-      ? `<div class="row details"><b>${job.from.name} &nbsp; → &nbsp; ${job.to.name}</b><strong>£${job.pay} &nbsp; · &nbsp; ${formatDist(state.nav.dist)} to ${job.stage}</strong></div>
-  <div class="mapview"><canvas id="big" aria-label="Coventry street and building map"></canvas>
+      ? `<div class="row details"><b>${job.from.name} &nbsp; → &nbsp; ${job.to.name}</b><strong>£${job.pay} &nbsp; · &nbsp; ${formatDist(state.nav.dist)} to ${state.stop ? 'diesel' : job.stage}</strong></div>
+  <div class="mapview"><canvas id="big" aria-label="Regional street and building map"></canvas>
   <button class="layers" aria-pressed="false">Streets only</button>
   <span class="readout" hidden></span>
   <div class="zoom"><button aria-label="Zoom in">+</button><button aria-label="Zoom out">−</button><button aria-label="Fit whole district">Fit</button></div></div>
   <div class="profile"><div><b>${job.loaded ? 'Remaining route' : 'Haul elevation'}</b><span id="relief"></span></div><canvas id="profile" aria-label="Elevation along delivery route"></canvas></div>
-  <div class="source"><span>1:1 &nbsp; · &nbsp; ${(totalMetres / 1000).toFixed(1)} km of roads &nbsp; · &nbsp; ${buildingCount.toLocaleString('en-GB')} buildings</span><span><a class="export" download="coventry.json">Map data</a> &nbsp; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a> &nbsp; <a href="https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc" target="_blank" rel="noopener" title="© Environment Agency copyright and/or database right 2022. All rights reserved.">LiDAR © Environment Agency 2022 · OGL</a></span></div><p>${job.cargo} · ${job.weight} t · ${formatDist(job.metres)} haul &nbsp; / &nbsp; ${job.loaded ? 100 - job.damage + '% intact' : 'Awaiting collection'} &nbsp; / &nbsp; Stop in the yellow bay and press E to ${job.loaded ? 'unload' : 'load'}.</p>`
-      : `<p>Follow the yellow route to ${job.target.name}. Stop inside the marked bay and press E to ${job.loaded ? 'unload' : 'collect your cargo'}.</p>
+  <div class="source"><span>1:1 &nbsp; · &nbsp; ${(totalMetres / 1000).toFixed(1)} km of roads &nbsp; · &nbsp; ${buildingCount.toLocaleString('en-GB')} buildings</span><span><a class="export" download="coventry.json">Map data</a> &nbsp; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a> &nbsp; <a href="https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc" target="_blank" rel="noopener" title="© Environment Agency copyright and/or database right 2022. All rights reserved.">LiDAR © Environment Agency 2022 · OGL</a> · Contains OS data © Crown copyright and database right 2026</span></div><p id="haul-status"></p>`
+      : `<p>Follow the yellow route to ${state.stop?.name ?? job.target.name}. Press E at a loading bay or P beside a diesel pump.</p>
+  <section class="dev-save">
+    <small>Developer · Save game</small>
+    <div class="actions row">
+     <button data-save="browser" title="Replace the local save">${icon('Save')}Save in browser</button>
+     <button data-save="download">${icon('Download')}Download JSON</button>
+     <button data-save="load" aria-expanded="false" aria-controls="save-sources">${icon('FolderOpen')}Load</button>
+    </div>
+    <div hidden class="save-sources" id="save-sources">
+     <small>Replace current drive from</small>
+     <div class="actions row"><button data-save="local">Browser save</button><button data-save="file">Choose JSON file…</button></div>
+     <input type="file" accept=".json,application/json" hidden>
+    </div>
+    <p role="status"></p>
+  </section>
+  <section class="depot-start">
+    <small>Developer · Starting depot</small>
+    <div class="actions row">
+      <select aria-label="Starting town"></select>
+      <select aria-label="Starting depot"></select>
+      <button class="primary">Start here</button>
+    </div>
+    <p>Replace the current job and collect here. Your balance stays the same.</p>
+  </section>
   <div id="bindings">${bind.map(([s, k]) => '<div class="row">' + s + '<kbd>' + k + '</kbd></div>').join('')}</div>`
   }
   <p style="margin-top:12px">${job.count} delivered &nbsp; · &nbsp; ${job.earnings < 0 ? '−' : ''}£${Math.abs(job.earnings)} balance &nbsp; · &nbsp; ${(p.metres / 1000).toFixed(1)} km driven</p>
@@ -203,11 +253,85 @@ export function interfaceUI(state, action) {
   <button data-key="${big ? 'menu' : 'm'}">${icon(big ? 'Truck' : 'Map')}${big ? 'Controls' : 'Route map'}</button>
   <button data-key="escape" class="primary">${icon('Play')}Resume</button></div></div>`
     refresh()
+    if (mode === 'menu') {
+      saveMenu(m.querySelector('.dev-save'), state, action)
+      const picker = m.querySelector('.depot-start')
+      const [town, depot] = picker.querySelectorAll('select')
+      const nearest = yards.reduce((best, y) =>
+        Math.hypot(y.bay[0] - p.x, y.bay[1] - p.z) < Math.hypot(best.bay[0] - p.x, best.bay[1] - p.z)
+          ? y
+          : best,
+      )
+      for (const name of [...new Set(yards.map((y) => y.town))].sort()) town.add(new Option(name, name))
+      town.value = nearest.town
+      town.onchange = () => {
+        depot.replaceChildren()
+        const local = yards
+          .filter((y) => y.town === town.value)
+          .sort((a, b) => a.name.localeCompare(b.name))
+        for (const y of local) depot.add(new Option(y.name.replace(y.town + ' · ', ''), String(y.i)))
+        if (town.value === nearest.town) depot.value = String(nearest.i)
+      }
+      town.onchange()
+      picker.querySelector('button').onclick = () => action('depot', Number(depot.value))
+    }
     if (big) {
+      const offer = m.querySelector('.offer')
+      if (offer) {
+        const select = document.createElement('select')
+        select.setAttribute('aria-label', 'Choose destination town')
+        select.add(new Option('Choose destination…', ''))
+        const runs = document.createElement('optgroup')
+        runs.label = 'Motorway runs'
+        runs.append(
+          new Option('M6 · Binley to Rugby', 'M6'),
+          new Option('M69 · Willenhall to Hinckley', 'M69'),
+        )
+        select.append(runs)
+        for (const [name] of towns) select.add(new Option(name, name))
+        select.onchange = () => {
+          if (select.value) action('offer', select.value)
+        }
+        offer.before(select)
+      }
       const c = $('big'),
         w = c.clientWidth,
         h = c.clientHeight
-      const preview = job.loaded ? null : route(job.from.x, job.from.z, job.to)
+      const preview = job.loaded || state.stop ? null : route(job.from.x, job.from.z, job.to)
+      const leg = preview ?? state.nav
+      const alert = leg.disruption
+      const normal = preview
+        ? job.via
+        : route(p.x, p.z, state.stop ?? job.target, p.a, p.lift, false).motorways
+      const bypassed = normal.filter(
+        (ref) => !leg.motorways.includes(ref) && control.active.some((e) => e.r.ref === ref),
+      )
+      const status = $('haul-status')
+      if (status) {
+        const text = alert
+          ? alert.event.r.ref +
+            ' · ' +
+            alert.event.type +
+            ' · Lane ' +
+            (alert.event.lane + 1) +
+            ' closed · ' +
+            alert.event.limit +
+            ' mph'
+          : bypassed.length
+            ? 'Diversion around ' + bypassed.join(' / ') + ' delays'
+            : ''
+        const dist = formatDist(leg.dist + (preview ? 22 : 0))
+        status.textContent = [
+          job.cargo + ' · ' + job.weight + ' t',
+          dist +
+            (preview ? ' haul' : ' remaining') +
+            (leg.motorways.length ? ' via ' + leg.motorways.join(' / ') : ''),
+          text,
+          job.loaded ? 100 - job.damage + '% intact' : 'Awaiting collection',
+        ]
+          .filter(Boolean)
+          .join('   /   ')
+      }
       const view = { x: width / 2, z: height / 2, zoom: 1 },
         base = mapScale(w, h)
       const extent = [[p.x, p.z], ...state.nav.line, ...(preview?.line ?? [])]
@@ -221,7 +345,7 @@ export function interfaceUI(state, action) {
       view.z = (north + south) / 2
       view.zoom = Math.max(
         1,
-        Math.min(10, (w - 160) / (east - west + 250) / base, (h - 62) / (south - north + 200) / base),
+        Math.min(30, (w - 160) / (east - west + 250) / base, (h - 62) / (south - north + 200) / base),
       )
       const paint = () =>
         mapDraw(fitCanvas(c, w, h), w, h, p, state.nav, yards, job, true, preview, view)
@@ -255,11 +379,17 @@ export function interfaceUI(state, action) {
         file.textContent = 'Preparing…'
         try {
           const { manifest, pack, ...data } = district
+          data.services = services
+          data.forecourts = forecourts
           data.buildings = []
+          data.countryside = {}
+          data.ruralDates = (await readChunk('overview')).ruralDates
           const files = Object.values(manifest)
           while (files.length) {
-            for (const t of await Promise.all(files.splice(0, 6).map(readChunk)))
+            for (const t of await Promise.all(files.splice(0, 6).map(readChunk))) {
               data.buildings.push(...t.buildings)
+              if (t.rural) data.countryside[t.tile[0] + '-' + t.tile[1]] = t.rural
+            }
           }
           const link = document.createElement('a')
           link.download = file.download
@@ -286,7 +416,7 @@ export function interfaceUI(state, action) {
       }
       function zoom(to, u = 0, v = 0) {
         const last = view.zoom
-        view.zoom = Math.max(1, Math.min(96, to))
+        view.zoom = Math.max(1, Math.min(280, to))
         const shift = (1 / last - 1 / view.zoom) / base
         if (view.zoom === 1) move(width / 2, height / 2)
         else move(view.x + shift * u, view.z + shift * v)
@@ -308,9 +438,9 @@ export function interfaceUI(state, action) {
           z = view.z + (e.offsetY - h / 2) / (base * view.zoom)
         readout.hidden = !view.streets || x < 0 || x > width || z < 0 || z > height
         if (!readout.hidden) {
-          const n = nearest(x, z)
+          const n = nearby(x, z)
           readout.textContent =
-            (n.d < 20 ? n.r.name + '  ·  ' : '') +
+            (n.d < 20 ? n.r.label + '  ·  ' : '') +
             Math.round(origin[0] + x) +
             ' E  ·  ' +
             Math.round(origin[1] - z) +
@@ -346,9 +476,24 @@ export function interfaceUI(state, action) {
     html('clock', weather.clock)
     html(
       'place',
-      p.x >= 10000 && p.x <= 11425 && p.z >= 8540 && p.z <= 9670 ? 'Willenhall, UK' : 'Coventry, UK',
+      p.x >= 10000 && p.x <= 11425 && p.z >= 19790 && p.z <= 20920
+        ? 'Willenhall, UK'
+        : locality(p.x, p.z) + ', UK',
     )
     html('gear', gear)
+    const fuel = $('diesel')
+    fuel.style.color = fuelColour(p.fuel, job.clock)
+    fuel.style.setProperty('--tank', p.fuel + '%')
+    fuel.classList.toggle('critical', p.fuel <= 10 && job.clock % 1 < 0.52)
+    html('litres', litres(p.fuel))
+    const station = pumpAt(p)
+    const crossing = crossings.find(
+      (c) =>
+        c.closed &&
+        Math.hypot(c.x - p.x, c.z - p.z) < 100 &&
+        Math.abs((p.x - c.x) * c.dz - (p.z - c.z) * c.dx) < 12 &&
+        (c.x - p.x) * Math.sin(p.a) - (c.z - p.z) * Math.cos(p.a) > 0,
+    )
     html('slope', Math.round(p.elevation) + ' m &nbsp; <b>' + gradient(p.grade) + '</b>')
     let dirty = html('sound', icon(sound.muted ? 'VolumeX' : 'Volume2')) || skyChanged
     dirty =
@@ -370,6 +515,27 @@ export function interfaceUI(state, action) {
         '<progress max="2.4" value="' +
         (2.4 - job.wait) +
         '"></progress>'
+    else if (p.filling)
+      msg =
+        '<kbd>P</kbd> Stop pump • ' +
+        p.fuel.toFixed(1) +
+        ' L • £' +
+        p.fillCost +
+        '<progress max="100" value="' +
+        p.fuel +
+        '"></progress>'
+    else if (station && p.fuel < 99.99)
+      msg =
+        spd > 0.1
+          ? 'Stop beside the diesel pump'
+          : '<kbd>P</kbd> Fill tank • £' + price.toFixed(2) + '/L'
+    else if (!p.fuel)
+      msg = spd > 0.1 ? 'Out of diesel • Coast to a stop' : '<kbd>P</kbd> Roadside diesel • 15 L • £80'
+    else if (crossing)
+      msg =
+        crossing.warning > 0 && crossing.warning < 2.5
+          ? 'Level crossing • Prepare to stop'
+          : 'Level crossing • Wait for barriers'
     else if (state.notice && job.clock < state.until) msg = state.notice
     else if (job.inBay)
       msg =
@@ -377,8 +543,21 @@ export function interfaceUI(state, action) {
           ? '<kbd>Space</kbd> Stop in the bay'
           : '<kbd>E</kbd> ' + (job.loaded ? 'Unload' : 'Load') + ' ' + job.cargo.toLowerCase()
     else if (p.park) msg = '<kbd>B</kbd> Release parking brake'
+    else if (nav.stop && nav.dist < 45) msg = 'Pull under the green diesel canopy'
+    else if (p.fuel <= 10 && !nav.stop) msg = '<kbd>N</kbd> Critical fuel • Find diesel'
     else if (nav.dist < 36) msg = 'Stop inside the yellow loading bay'
     else if (p.unstable) msg = 'Excess cornering force • Ease off'
+    else if (p.motorWarning) msg = p.motorWarning
+    else if (nav.disruption && nav.disruption.d < 1450)
+      msg =
+        nav.disruption.event.r.ref +
+        ' • ' +
+        nav.disruption.event.type +
+        ' in ' +
+        formatDist(nav.disruption.d) +
+        ' • Lane ' +
+        (nav.disruption.event.lane + 1) +
+        ' closed'
     else if (p.signal && p.signal.light !== 'green' && p.signal.gap >= 0)
       msg =
         (p.signal.light === 'ready'
@@ -404,18 +583,25 @@ export function interfaceUI(state, action) {
     $('ui').classList.toggle('cabin', state.cab)
 
     $('help').hidden = spd > 4
-    document.querySelector('#touch [data-key=e]').textContent = job.loaded ? 'Unload' : 'Load'
+    document.querySelector('#touch [data-key=e]').textContent =
+      station || !p.fuel ? 'Diesel' : job.loaded ? 'Unload' : 'Load'
     if (!state.cab) {
       const g = fitCanvas($('dial'), 196, 196)
       g.clearRect(0, 0, 196, 196)
       dial(g, 98, 98, 97, spd, 60, 10, 'MPH')
-      if (job.clock - lastDraw > 0.075 || lastDraw < 0 || prevTarget !== job.target) {
+      if (
+        job.clock - lastDraw > 0.075 ||
+        job.clock < lastDraw ||
+        lastDraw < 0 ||
+        prevTarget !== job.target
+      ) {
         prevTarget = job.target
         const c = $('mini'),
           w = c.clientWidth,
           h = c.clientHeight
         mapDraw(fitCanvas(c, w, h), w, h, p, nav, yards, job, false, null, {
           buildings: state.world.buildings,
+          corridors: state.world.corridors,
         })
         lastDraw = job.clock
       }
@@ -427,11 +613,12 @@ export function interfaceUI(state, action) {
 let mapLayer
 function overview() {
   return (mapLayer ??= readChunk('overview')
-    .then(({ paths, names, heights, step }) => {
+    .then(({ paths, names, heights, step, corridors }) => {
       const data = new Int16Array(Uint8Array.from(atob(heights), (c) => c.charCodeAt(0)).buffer)
       const stride = width / step + 1
       return {
         names,
+        corridors,
         paths: paths.map(([id, d]) => ({ pos: id.split(',').map((i) => Number(i) * 250 + 125), d })),
         height(x, z) {
           const i = Math.min(stride - 2, Math.floor(x / step)),

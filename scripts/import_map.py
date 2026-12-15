@@ -1,4 +1,4 @@
-"""Build Coventry's metre-based district from the Geofabrik West Midlands PBF.
+"""Build Coventry's metre-based district from the Geofabrik West Midlands and Warwickshire PBFs.
 Run from the project root. See README for dependencies, licence and source links.
 """
 import argparse
@@ -9,8 +9,8 @@ import osmium
 from pyproj import Transformer
 from shapely import Polygon, box, LineString, get_parts
 
-WEST, NORTH = 426000, 285750
-WIDTH, HEIGHT = 13750, 12000
+WEST, NORTH = 426000, 297000
+WIDTH, HEIGHT = 30000, 36000
 grid = Transformer.from_crs("EPSG:4326", "EPSG:27700", always_xy=True)
 bounds = box(0, 0, WIDTH, HEIGHT)
 # Stable junction names used for traffic circuits and the driving tests.
@@ -33,7 +33,7 @@ def read_ways(source):
     for w in fp:
         if len(w.nodes)<2: continue
         a = w.nodes[0]
-        if (a.location.valid() and -1.64 < a.lon < -1.39 and 52.34 < a.lat < 52.49
+        if (a.location.valid() and -1.67 < a.lon < -1.08 and 52.18 < a.lat < 52.60
                 and all(n.location.valid() for n in w.nodes)):
             yield w.id,dict(w.tags),[(n.ref,n.lon,n.lat) for n in w.nodes]
 
@@ -44,11 +44,13 @@ class City(osmium.SimpleHandler):
         self.data=data
         data['places']=[]
         data['exits']={}
+        data['junctions']={}
     def node(self,n):
-        if n.tags.get('place') not in ('suburb','neighbourhood') and n.tags.get('highway')!='motorway_junction': return
+        if n.tags.get('place') not in ('town','village','suburb','neighbourhood') and n.tags.get('highway')!='motorway_junction': return
         x,z=project(n.location.lon,n.location.lat)
         if n.tags.get('highway')=='motorway_junction':
-            if 6600<x<8100 and 6100<z<7400 and n.tags.get('ref'):
+            if 0<x<WIDTH and 0<z<HEIGHT and n.tags.get("ref"): self.data["junctions"][str(n.id)]=[n.tags["ref"],n.tags.get("name","")]
+            if 6600<x<8100 and 17350<z<18650 and n.tags.get('ref'):
                 self.data['exits'][str(n.id)]=n.tags['ref']
         elif 0<x<WIDTH and 0<z<HEIGHT and n.tags.get('name'):
             self.data['places'].append([n.tags['name'],x,z])
@@ -59,6 +61,7 @@ class City(osmium.SimpleHandler):
             self.data['buildings'].append([-a.orig_id(),a.tags['building'],0,a.tags['name'],points])
 
 def district(ways):
+    refs={}
     buildings, green, streets = [], [], []
     for wid,t,ns in ways:
         p = [project(x,y) for _,x,y in ns]
@@ -78,11 +81,11 @@ def district(ways):
                         green.append([t.get('name',''),t.get('natural')=='wood' or t.get('landuse')=='forest',
                             [(round(x,2),round(z,2)) for x,z in part.exterior.coords[:-1]]])
         kind=t.get('highway')
-        if kind not in ('trunk','trunk_link','primary','secondary','primary_link','secondary_link','tertiary','tertiary_link','residential','unclassified','living_street'): continue
+        if kind not in ('motorway','motorway_link','trunk','trunk_link','primary','secondary','primary_link','secondary_link','tertiary','tertiary_link','residential','unclassified','living_street'): continue
         if t.get('access') in ('no','private') or t.get('motor_vehicle') in ('no','private') or t.get('area')=='yes': continue
         if not bounds.intersects(LineString(p)): continue
         name=(t.get('name') or t.get('ref') or ('Roundabout' if t.get('junction')=='roundabout' else 'Link road')).replace("St James' Lane","St James Lane")
-        single=t.get('oneway') in ('yes','1','true','-1') or (t.get('junction') in ('roundabout','circular') and t.get('oneway')!='no')
+        single=kind=='motorway' or t.get('oneway') in ('yes','1','true','-1') or (t.get('junction') in ('roundabout','circular') and t.get('oneway')!='no')
         if t.get('oneway')=='-1': ns=ns[::-1]; p=p[::-1]
         width=8.6 if name=='St James Lane' else 8 if kind in ('primary','secondary','tertiary') else 7.4 if name in (
             'Robin Hood Road','Stretton Avenue','Dunsmore Avenue','Yarningale Road','Meadfoot Road',
@@ -90,6 +93,10 @@ def district(ways):
         if single: width=6.3 if kind in ('primary','secondary','tertiary') else 4.6
         if kind=='trunk': width=7.4 if single else 8.6
         if kind=='trunk_link': width=5.2 if single else 7.4
+        if kind in ('motorway','motorway_link'):
+            lanes=int(t.get('lanes',3 if kind=='motorway' else 1))
+            width=3.65*lanes+0.7
+        if t.get("ref"): refs[wid]=t["ref"]
         streets.append((wid,name,width,[k for k,x,z in ns],p,single))
     # Split only on shared OSM nodes. A visual intersection need not be a navigable junction.
     count=collections.Counter(n for _,_,_,ids,_,_ in streets for n in ids)
@@ -121,17 +128,26 @@ def district(ways):
     connected=reachable(True)&reachable(False)
     roads=[r for r in roads if r[3] in connected and r[4] in connected]
     return dict(crs='EPSG:27700',origin=[WEST,NORTH],width=WIDTH,height=HEIGHT,
-                roads=roads,buildings=buildings,green=green)
+                refs=refs,roads=roads,buildings=buildings,green=green)
 
 if __name__=='__main__':
     cmd=argparse.ArgumentParser(description=__doc__)
-    cmd.add_argument('source',type=Path)
+    cmd.add_argument('source',type=Path,nargs='+')
     args=cmd.parse_args()
     Path('.checks').mkdir(exist_ok=True)
-    with osmium.io.Reader(str(args.source)) as reader:
+    with osmium.io.Reader(str(args.source[0])) as reader:
         timestamp=reader.header().get('osmosis_replication_timestamp')
-    data=district(read_ways(args.source))
-    City(data).apply_file(str(args.source))
+    def unique():
+        seen=set()
+        for source in args.source:
+            for row in read_ways(source):
+                if row[0] not in seen:
+                    seen.add(row[0])
+                    yield row
+    data=district(unique())
+    city=City(data)
+    for source in args.source: city.apply_file(str(source))
+    data['places']=list(dict.fromkeys(tuple(p) for p in data['places']))
     data.update(timestamp=timestamp,credit='© OpenStreetMap contributors • ODbL 1.0 • https://www.openstreetmap.org/copyright')
     assert len(data['buildings'])>1500 and len(data['roads'])>100, 'Check source coverage'
     Path('.checks/coventry.json').write_text(json.dumps(data,separators=(',',':'),ensure_ascii=False)+'\n')

@@ -1,3 +1,7 @@
+import { foulsCrossing, gateBlocks } from './railway.js'
+import { fuelStep } from './fuel.js'
+import { restriction } from './control.js'
+import { laneOffset } from './motorways.js'
 import { mph, truckLimit, signalState } from './rules.js'
 import { overlaps } from './traffic.js'
 import { spawn, width, height, along, liftAt, matchRoad, nearest, distance, wrap, route } from './map.js'
@@ -30,6 +34,7 @@ export function start() {
     blink: 0,
     metres: 0,
     fuel: 100,
+    filling: false,
   }
 }
 const items = [
@@ -46,31 +51,64 @@ export class Dispatch {
     Object.assign(this, { yards, report, random, earnings: 0, count: 0, clock: 0 })
     this.assign(yards[0])
   }
-  assign(from) {
-    // Sample without replacement so Next load also favours longer runs.
-    // Straight-line bands avoid running a route search for every candidate.
-    const long = [],
-      short = [],
-      local = []
-    for (const y of this.yards) {
-      if (y === from) continue
-      const d = distance(y.bay, from.bay)
-      const pool = d >= 5000 ? long : d > 1000 ? short : local
-      pool.push(y)
+  assign(from, preferred) {
+    // Round-robin towns so Coventry's larger yard pool never crowds out
+    // regional offers. Keep a shorter alternative available on each board.
+    const pools = new Map()
+    const take = (a) => a.splice(Math.floor(this.random() * a.length), 1)[0]
+    for (const yard of this.yards) {
+      if (yard === from) continue
+      if (!pools.has(yard.town)) pools.set(yard.town, [])
+      pools.get(yard.town).push(yard)
     }
+    const local = pools.get(from.town) ?? []
+    pools.delete(from.town)
     this.offer = 0
     this.offers = []
-    while (long.length || short.length || local.length) {
-      const pool =
-        long.length && (!short.length || this.random() < 0.8) ? long : short.length ? short : local
-      this.offers.push(...pool.splice(Math.floor(this.random() * pool.length), 1))
+    const opening = from === this.yards[0]
+    const localFirst = !opening && this.random() < 0.2
+    if (localFirst && local.length) this.offers.push(take(local))
+    while (pools.size) {
+      const towns = [...pools.keys()]
+      while (towns.length) {
+        const town = take(towns),
+          pool = pools.get(town)
+        this.offers.push(take(pool))
+        if (!pool.length) pools.delete(town)
+        if (this.offers.length === 1 && local.length) {
+          const city = opening ? local.findIndex((y) => y.name === 'Corporation Street Stores') : -1
+          this.offers.push(city < 0 ? take(local) : local.splice(city, 1)[0])
+        }
+      }
+      if (local.length) this.offers.push(take(local))
     }
-    // A predictable city-centre option on the opening dispatch screen.
-    if (from === this.yards[0]) {
-      const city = this.offers.findIndex((y) => y.name === 'Corporation Street Stores')
-      if (city > 1) this.offers.splice(1, 0, ...this.offers.splice(city, 1))
-    }
+    while (local.length) this.offers.push(take(local))
+    if (preferred) this.offer = this.offers.indexOf(preferred)
     this.select(from)
+  }
+  startAt(p, yard) {
+    if (this.failed || !this.yards.includes(yard)) return false
+    const local = this.yards.filter((y) => y !== yard && y.town === yard.town)
+    local.sort((a, b) => distance(yard.bay, a.bay) - distance(yard.bay, b.bay))
+    this.assign(yard, local[0])
+    // Keep the session totals and fuel. Face the road with the brake set until loading.
+    Object.assign(p, start(), {
+      x: yard.bay[0],
+      z: yard.bay[1],
+      a: wrap(yard.a - (yard.side * Math.PI) / 2),
+      metres: p.metres,
+      fuel: p.fuel,
+      park: true,
+      lift: 0,
+      strain: 0,
+      lowRange: false,
+      unstable: false,
+      motorWarning: null,
+      signal: null,
+      lastLight: null,
+    })
+    this.update(0, p)
+    return true
   }
   fail(p) {
     if (this.failed) return
@@ -90,15 +128,34 @@ export class Dispatch {
     this.failed = false
     this.assign(this.to)
   }
-  next() {
+  next(town) {
     if (this.failed || this.loaded || this.wait) return
-    this.offer = (this.offer + 1) % this.offers.length
+    // Featured runs use ordinary depots and the same route planner.
+    // The driver travels to the collection yard, with no teleport.
+    if (town === 'M6' || town === 'M69') {
+      const [from, to] =
+        town === 'M6'
+          ? ['Binley Exchange', 'Rugby · Brownsover']
+          : ['St James Freight', 'Hinckley · Rugby Rd']
+      const depot = (name) => this.yards.find((y) => y.name === name)
+      if (depot(from) && depot(to)) this.assign(depot(from), depot(to))
+      return
+    }
+    for (let i = 1; i <= this.offers.length; i++) {
+      const index = (this.offer + i) % this.offers.length
+      if (!town || this.offers[index].town === town) {
+        this.offer = index
+        break
+      }
+    }
     this.select(this.from)
   }
   select(from) {
     const to = this.offers[this.offer]
     const [cargo, weight] = items[(this.count + this.offer) % items.length]
-    const metres = route(from.x, from.z, to).dist + 22
+    const planned = route(from.x, from.z, to, undefined, undefined, false)
+    this.via = planned.motorways
+    const metres = planned.dist + 22
     Object.assign(this, {
       from,
       to,
@@ -152,7 +209,18 @@ export function resetTruck(p, traffic, world) {
   const rev = !r.oneway && side > 0
   for (const offset of [0, 12, -12, 24, -24, 36, -36, 48, -48]) {
     const slot = clamp(s + offset, Math.min(5, r.len / 2), Math.max(r.len / 2, r.len - 5))
-    const [x, z, a] = along(r, slot, r.oneway ? (r.ring ? r.w * 0.46 : 0) : r.w * (rev ? 0.5 : -0.5))
+    const [x, z, a] = along(
+      r,
+      slot,
+      r.motor
+        ? laneOffset(r, restriction(r, slot)?.closed === 0 ? 1 : 0)
+        : r.oneway
+          ? r.ring
+            ? r.w * 0.46
+            : 0
+          : r.w * (rev ? 0.5 : -0.5),
+    )
+    if (foulsCrossing({ x, z }, 5)) continue
     const lift = liftAt(r, slot)
     if (traffic.some((b) => overlaps({ x, z, a, lift }, b, 0.65))) continue
     if (world?.obstaclesAt(x, z).some((b) => collide({ x, z, a, lift }, b))) continue
@@ -241,6 +309,33 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   if (!off) {
     p.limit = truckLimit(road.r, rev)
     p.posted = road.r.limits[+rev]
+    const control = restriction(road.r, road.s)
+    if (control) {
+      p.posted = Math.min(p.posted, control.limit)
+      p.limit = Math.min(p.limit, p.posted)
+    }
+  }
+  p.motorWarning = null
+  if (road.r.motor && !off) {
+    const index = Math.round((road.side - laneOffset(road.r)) / 3.65)
+    if (Math.cos(p.a - road.e.a) < 0) p.motorWarning = 'Wrong way • Stop and recover'
+    else if (road.r.control && road.s >= road.r.control.warning - 250 && road.s < road.r.control.end) {
+      const e = road.r.control
+      const gap = e.start - road.s
+      if (index === e.lane)
+        p.motorWarning =
+          (gap <= 0
+            ? 'RED X • Lane closed'
+            : e.type + ' • Lane ' + (index + 1) + ' closes in ' + Math.ceil(gap / 10) * 10 + ' m') +
+          ' • Move ' +
+          (index === 0 ? 'right' : 'left') +
+          ' when clear'
+      else if (speed > p.limit * mph + 0.2) p.motorWarning = 'Above ' + p.limit + ' mph limit'
+      else p.motorWarning = e.type + ' • Lane ' + (e.lane + 1) + (gap > 0 ? ' closes ahead' : ' closed')
+    } else if (road.r.mainline && road.r.lanes >= 3 && index >= road.r.lanes - 1)
+      p.motorWarning = 'Lorry restricted • Move left when clear'
+    else if (road.r.merge && road.r.len - road.s < 180)
+      p.motorWarning = 'Joining motorway • Give way to traffic'
   }
   p.signal = null
   for (const c of road.r.controls)
@@ -273,7 +368,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   if (!back || p.v > 0.05) p.rev = 0
   else p.rev += dt
   if (brake || back || off) p.cruise = 0
-  const gas = forward || p.cruise > 0
+  const gas = p.fuel > 0 && (forward || p.cruise > 0)
   const tyres = tyreResponse(
     speed,
     p.steer,
@@ -302,7 +397,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   // Resolve gravity along the road. Mass cancels for gravity, but not
   // for the power-limited driveline, engine drag or service brakes.
   const gravity = -9.81 * Math.sin(pitch)
-  const reverse = back && p.rev > 0.34
+  const reverse = p.fuel > 0 && back && p.rev > 0.34
   // A steep descent can outrun the retarder, especially at maximum payload.
   const cruiseRequest = (p.cruise - p.v) * 3 - gravity
   const demand = gas
@@ -320,7 +415,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     if (p.engineLoad > 0) p.engineLoad *= 1 + weight * 0.03 + clamp(-Math.sign(demand) * gravity, 0, 1)
     // Cruise can cut power or use engine braking on a descent.
     const drag = p.cruise ? clamp(-cruiseRequest, 0, 0.55 / (1 + weight * 0.08)) : 0
-    p.v = clamp(was + dt * (gravity + demand - drag), -4.5, 22.35)
+    p.v = clamp(was + dt * (gravity + demand - drag), -4.5, 56 * mph)
   } else if (was !== 0) {
     const drag = 0.12 + ((0.21 + speed * 0.024) * 8300) / (8300 + weight * 1000)
     const coast = toward(was + gravity * dt, 0, dt * drag)
@@ -341,7 +436,11 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   if (Math.abs(p.v) > 0.001) {
     const next = matchRoad(p.x, p.z, p.a, p.lift ?? 0)
     const hit =
+      gateBlocks(p.x, p.z, old[0], old[1]) ||
       ((p.lift ?? 0) > 0.35 && (next.outside || next.d > next.r.w + 0.58)) ||
+      (next.d > next.r.w + 2.6 &&
+        !job.yards.some((y) => y.inside(p.x, p.z, 4)) &&
+        world.submerged?.(p.x, p.z)) ||
       (world.obstaclesAt?.(p.x, p.z) ?? world.solids).some((b) => collide(p, b)) ||
       ai.cars.some((c) => overlaps(p, c))
     if (!hit && ai.people?.some((b) => overlaps(p, b))) {
@@ -363,7 +462,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     }
   }
   p.metres += Math.abs(p.v) * dt
-  p.fuel = Math.max(0, p.fuel - speed * 0.00047 * dt * (0.55 + 0.45 * p.engineLoad))
+  fuelStep(p, job, dt, report)
   const climb = clamp((-gravity * weight) / fullPayload, 0, 1) * p.engineLoad
   // Hold a lower gear under load. Hysteresis prevents hunting at a crest.
   p.lowRange = p.v > 6 && climb > (p.lowRange ? 0.38 : 0.68)
@@ -373,7 +472,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     620 +
     (speed - [0, 0, 2, 4, 6.6, 10, 13.4, 17][Math.max(1, p.gear)]) * (p.gear <= 1 ? 326 : 231) +
     p.engineLoad * 210
-  p.rpm = toward(p.rpm, Math.min(2580, rpm), dt * 2100)
+  p.rpm = toward(p.rpm, !p.fuel || p.filling ? 0 : Math.min(2580, rpm), dt * 2100)
   if (prevGear !== p.gear && p.gear > 1) report('shift')
   const blink = job.clock % 0.72 < 0.36 ? p.indicator : 0
   if (blink !== p.blink && p.indicator) report('tick')

@@ -1,3 +1,4 @@
+import { crossings } from './railway.js'
 import data from './rules.json' with { type: 'json' }
 import { roads, graph, along, wrap, liftAt } from './map.js'
 
@@ -18,20 +19,24 @@ export function approachAngle(r, rev, s) {
 for (const r of roads) {
   const t = tags(r)
   r.circle = t.junction === 'roundabout' || t.junction === 'circular'
-  r.rank = r.circle
-    ? 6
-    : r.ring
-      ? 5
-      : r.kind.startsWith('trunk')
-        ? 4
-        : /primary|secondary/.test(r.kind)
-          ? 3
-          : r.kind === 'tertiary'
-            ? 2
-            : 1
+  r.rank = r.mainline
+    ? 7
+    : r.slip
+      ? 4
+      : r.circle
+        ? 6
+        : r.ring
+          ? 5
+          : r.kind.startsWith('trunk')
+            ? 4
+            : /primary|secondary/.test(r.kind)
+              ? 3
+              : r.kind === 'tertiary'
+                ? 2
+                : 1
   r.controls = []
   r.limits = [speed(t['maxspeed:forward'] || t.maxspeed), speed(t['maxspeed:backward'] || t.maxspeed)]
-  r.lanes = Math.max(1, Math.min(3, Number(t.lanes) || (r.ring ? 2 : r.oneway ? 1 : 2)))
+  if (!r.motor) r.lanes = Math.max(1, Math.min(3, Number(t.lanes) || (r.ring ? 2 : r.oneway ? 1 : 2)))
   r.arrows = [t['turn:lanes:forward'] ?? t['turn:lanes'], t['turn:lanes:backward']]
   if (t.oneway === '-1') r.limits.reverse()
 }
@@ -41,15 +46,17 @@ const inferred = roads.map((r) => {
   for (const id of [r.from, r.to])
     for (const [, o] of graph[id])
       if (o.name === r.name && o.kind === r.kind && o.limits[0]) limits.add(o.limits[0])
-  return r.ring
-    ? 40
-    : limits.size === 1
-      ? [...limits][0]
-      : r.kind === 'living_street'
-        ? 20
-        : r.kind === 'trunk'
-          ? 40
-          : 30
+  return r.motor
+    ? 70
+    : r.ring
+      ? 40
+      : limits.size === 1
+        ? [...limits][0]
+        : r.kind === 'living_street'
+          ? 20
+          : r.kind === 'trunk'
+            ? 40
+            : 30
 })
 const groups = []
 for (const [index, r] of roads.entries()) r.limits = r.limits.map((l) => l || inferred[index])
@@ -70,6 +77,8 @@ for (const r of roads) {
     const give =
       !r.circle &&
       !r.ring &&
+      !r.mainline &&
+      !(r.slip && incoming.some(([, o]) => o.mainline)) &&
       junction &&
       (circle || mini || incoming.some(([, o]) => o.rank > r.rank && o.w >= r.w))
     const entry = rev ? r.to : r.from
@@ -77,7 +86,8 @@ for (const r of roads) {
       ([, o]) =>
         o !== r && (!o.oneway || o.to === entry) && o.limits[+(o.from === entry)] !== r.limits[+rev],
     )
-    if (!r.circle && r.len > 16 && (changes || r.len > 240)) add('speed', rev ? r.len - 10 : 10)
+    if (!r.circle && r.len > 16 && (changes || (!r.motor && r.len > 240)))
+      add('speed', rev ? r.len - 10 : 10)
     for (const [i, p] of r.points.entries()) {
       const tag = atNode(p)
       if (!tag) continue
@@ -103,7 +113,13 @@ for (const r of roads) {
           (g) => Math.hypot(g.x - x, g.z - z) < 44 && Math.abs(g.h - liftAt(r, s)) < 3,
         )
         if (!group) {
-          group = { x, z, h: liftAt(r, s), a, offset: Math.floor((x * 3 + z * 7) % 48) }
+          group = {
+            x,
+            z,
+            h: liftAt(r, s),
+            a,
+            offset: Math.floor((x * 3 + (z - 11250) * 7 + 48 * 2000) % 48),
+          }
           groups.push(group)
         }
         add('signal', s, {
@@ -139,7 +155,17 @@ for (const r of roads) {
       c.mini = atNode(c.rev ? r.points[0] : r.points.at(-1))?.[2] === 'mini_roundabout'
     }
 }
+// OSM also tags some barrier lights as ordinary traffic signals. Let
+// only the rail interlocking release traffic at those stop lines.
+for (const { r, s } of crossings) {
+  r.controls = r.controls.filter((e) => e.kind !== 'signal' || Math.abs(e.s - s) > 17)
+}
 export function planRules(list, r, rev, timeAt) {
+  for (const crossing of crossings)
+    if (crossing.r === r) {
+      const s = crossing.s + (rev ? 10 : -10)
+      list.push({ kind: 'barrier', crossing, t: timeAt(s), s, rev, r })
+    }
   list.push({ kind: 'limit', t: timeAt(rev ? r.len : 0), r, rev })
   for (const c of r.controls)
     if (c.rev === rev && c.kind !== 'speed' && c.kind !== 'zebra') list.push({ ...c, t: timeAt(c.s) })
@@ -161,20 +187,64 @@ export function trafficRules(c, p, time, grip) {
       if (d < -c.d - 2 && e.kind !== 'limit') d += c.length
     }
     if (e.kind === 'limit') {
+      const zone = e.r.control
+      if (zone && -d < zone.end && d + zone.warning < 300) {
+        for (const [at, limit] of [
+          [zone.warning, zone.approach],
+          [zone.start, zone.limit],
+        ]) {
+          const gap = Math.max(0, d + at - c.d)
+          cap = Math.min(cap, Math.sqrt((limit * mph) ** 2 + 4 * grip * gap))
+        }
+        // A blocked merge must queue upstream of the X. A vehicle
+        // already changing lanes can proceed if it will be clear in time.
+        const lane = c.lane.position
+        if (
+          lane &&
+          -d < zone.start &&
+          Math.abs(lane(c.s) - zone.lane) < 0.86 &&
+          Math.abs(lane(c.s + Math.max(0, d + zone.start - c.d)) - zone.lane) < 0.86
+        ) {
+          const gap = Math.max(0, d + zone.start - c.d - 85)
+          stop = Math.min(stop, gap)
+          cap = Math.min(cap, Math.sqrt(5 * grip * gap))
+        }
+      }
       if (d <= 0 && d > latest) {
         latest = d
         current = e
       }
-      if (d > 0 && d < 75)
+      if (d > 0 && d < (c.v > 14 ? 220 : 75))
         cap = Math.min(cap, Math.sqrt((e.r.limits[+e.rev] * mph) ** 2 + 4 * grip * Math.max(0, d - c.d)))
       continue
     }
     const gap = d - c.d
-    if (gap < -0.05 || gap > 75) {
+    if (gap < -0.05 || gap > (c.v > 14 ? 220 : 75)) {
       if (c.stoppedAt === e) c.stoppedAt = null
       continue
     }
-    if (e.kind === 'signal') {
+    if (e.kind === 'barrier') {
+      const gate = e.crossing
+      if (!gate.closed) {
+        // Keep the rails clear when the lane beyond them is queuing.
+        const dir = e.rev ? -1 : 1
+        const queued = [p, ...(c.near ?? [])].some((b) => {
+          const x = b.x - gate.x,
+            z = b.z - gate.z
+          const ahead = dir * (x * gate.dx + z * gate.dz)
+          const left = dir * (x * gate.dz - z * gate.dx)
+          return (
+            Math.abs(b.v) < 2 &&
+            ahead > 0 &&
+            ahead < 12 + 2 * c.d + (b.d ?? 4.1) &&
+            left > 0 &&
+            left < gate.r.w + 0.8
+          )
+        })
+        if (!queued) continue
+      }
+      cap = Math.min(cap, Math.sqrt(5 * grip * Math.max(0, gap - 0.8)))
+    } else if (e.kind === 'signal') {
       const light = signalState(e, time)
       if (light === 'green' || (light === 'amber' && gap < c.v * 0.25 + (c.v * c.v) / (7 * grip)))
         continue
@@ -211,5 +281,5 @@ export function trafficRules(c, p, time, grip) {
       r.circle ? 7.4 : Infinity,
     )
   }
-  return { cap, stop }
+  return { cap, stop, road: current?.r }
 }

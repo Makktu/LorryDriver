@@ -41,13 +41,17 @@ export function wallTex(roof = false) {
   const rand = rng()
   return texture(
     canvas(512, 256, (g, w, h) => {
-      g.fillStyle = roof ? '#878787' : '#fff'
+      g.fillStyle = roof ? '#696972' : '#eee2d2'
       g.fillRect(0, 0, w, h)
       for (let y = 0; y < h; y += 16) {
         for (let x = -(y % 32); x < w; x += 32) {
-          let v = 160 + rand() * 60
+          let v = (roof ? 165 : 188) + rand() * 54
           g.fillStyle = 'rgb(' + [v, v, v] + ')'
           g.fillRect(x, y, 31, roof ? 14 : 15)
+          g.fillStyle = '#fff2'
+          g.fillRect(x, y + 1, 30, 1)
+          g.fillStyle = '#25170b25'
+          g.fillRect(x, y + 13, 31, 2)
           if (roof) {
             g.fillStyle = '#0003'
             g.fillRect(x, y, 31, 3)
@@ -101,6 +105,9 @@ export function sky(scene) {
    vec3 cloud=mix(vec3(.022,.033,.065),vec3(.97,.965,.93),day);
    cloud*=mix(.73,1.1,smoothstep(.26,.7,depth))*(1.-cloudCover*.59);
    cloud+=vec3(.55,.144,.05)*dusk*(.3+.7*sun)*smoothstep(.28,.59,depth);
+   float rim=smoothstep(.12,.35,n-depth+.12)*(1.-cloudCover);
+   cloud+=mix(vec3(.16,.21,.29),vec3(.89,.61,.34),dusk)*rim*(day+0.15)*(.35+pow(sun,6.));
+   col+=vec3(.09,.07,.06)*day*pow(sun,7.)*exp(-h*3.);
    float coverage=smoothstep(.57-.56*cloudCover,.71-.59*cloudCover,n);
    col=mix(col,cloud,coverage*smoothstep(.003,.117,h));
    col=mix(col,horizon,max(1.-smoothstep(0.,.04,d.y),mist*.79));
@@ -244,6 +251,11 @@ export function windows() {
         g.fillRect(j * 5, 0, 5, 192)
         g.fillRect(251 - j * 5, 0, 5, 192)
       }
+      const shadow = g.createLinearGradient(0, 0, 0, 44)
+      shadow.addColorStop(0, '#081320a1')
+      shadow.addColorStop(1, '#08132000')
+      g.fillStyle = shadow
+      g.fillRect(0, 0, 256, 44)
       g.fillStyle = '#16213061'
       g.beginPath()
       g.moveTo(0, 125)
@@ -254,6 +266,125 @@ export function windows() {
       g.lineTo(256, 192)
       g.lineTo(0, 192)
       g.fill()
+    }),
+  )
+}
+
+// One shared dial for all four sides of each clock, including night illumination.
+export function townClock() {
+  const face = canvas(256, 256, () => {})
+  const map = texture(face)
+  const material = new T.MeshLambertMaterial({
+    map,
+    alphaTest: 0.45,
+    side: T.FrontSide,
+    emissiveMap: map,
+    emissive: 0xffcf81,
+  })
+  let last
+  function update(minutes, night) {
+    material.emissiveIntensity = night * 0.82
+    if (minutes === last) return
+    last = minutes
+    const g = face.getContext('2d')
+    g.save()
+    g.translate(128, 128)
+    for (const [r, c] of [
+      [127, '#e5be76'],
+      [120, '#192435'],
+      [108, '#fff2cd'],
+    ]) {
+      g.fillStyle = c
+      g.beginPath()
+      g.arc(0, 0, r, 0, tau)
+      g.fill()
+    }
+    g.fillStyle = '#162134'
+    for (let i = 0; i < 60; i++) {
+      const major = i % 5 === 0
+      g.fillRect(major ? -4 : -1, -106, major ? 8 : 2, major ? 22 : 8)
+      g.rotate(tau / 60)
+    }
+    for (const [period, len, width] of [
+      [720, 60, 12],
+      [60, 92, 7],
+    ]) {
+      g.save()
+      g.rotate((minutes * tau) / period)
+      g.fillRect(-width / 2, -len, width, len + 14)
+      g.restore()
+    }
+    g.restore()
+    map.needsUpdate = true
+  }
+  return { material, update }
+}
+export function gable() {
+  const shape = new T.Shape()
+  shape.moveTo(-0.5, 0)
+  shape.lineTo(0, 1)
+  shape.lineTo(0.5, 0)
+  shape.closePath()
+  return new T.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false }).center().rotateY(Math.PI / 2)
+}
+
+// Tileable colour variation from fine aggregate to broad bands of grass.
+export function surfaceGrain(kind) {
+  const rand = rng(734),
+    grass = kind === 'grass',
+    paving = kind === 'paving'
+  const t = noise(grass ? 213 : paving ? 229 : 210, grass ? 62 : paving ? 34 : 73)
+  const g = t.image.getContext('2d')
+  for (let i = 0; i < 110; i++) {
+    const x = rand() * 512,
+      y = rand() * 512,
+      r = rand() * 65 + 16
+    const grad = g.createRadialGradient(x, y, 0, x, y, r)
+    grad.addColorStop(0, grass ? (i % 2 ? '#6b772c38' : '#f8dc6533') : i % 2 ? '#21232c20' : '#efceac14')
+    grad.addColorStop(1, '#756d5600')
+    g.fillStyle = grad
+    g.fillRect(x - r, y - r, r * 2, r * 2)
+  }
+  if (paving) {
+    for (let y = 0; y < 512; y += 64)
+      for (let x = -(y % 128); x < 512; x += 128) {
+        g.fillStyle = rand() > 0.5 ? '#fff1' : '#372d2010'
+        g.fillRect(x, y, 128, 64)
+        g.strokeStyle = '#29282869'
+        g.lineWidth = 1.6
+        g.strokeRect(x, y, 128, 64)
+        g.strokeStyle = '#fff7'
+        g.lineWidth = 0.85
+        g.strokeRect(x + 1.6, y + 1.6, 125, 61)
+      }
+  } else if (grass) {
+    for (let i = 0; i < 18000; i++) {
+      const x = rand() * 512,
+        y = rand() * 512
+      g.strokeStyle = i % 2 ? '#ffffc633' : '#1e391948'
+      g.beginPath()
+      g.moveTo(x, y)
+      g.lineTo(x + rand() * 4 - 2, y - rand() * 5)
+      g.stroke()
+    }
+  }
+  return t
+}
+export function thatch() {
+  const rand = rng(332)
+  return texture(
+    canvas(1024, 256, (g) => {
+      g.fillStyle = '#b9a07c'
+      g.fillRect(0, 0, 1024, 256)
+      for (let i = 0; i < 22000; i++) {
+        const x = rand() * 1024,
+          y = rand() * 300 - 45
+        g.strokeStyle = rand() < 0.55 ? '#4d362a47' : '#ffe9ab67'
+        g.beginPath()
+        g.moveTo(x, y)
+        g.lineTo(x + rand() * 4 - 2, y + rand() * 43)
+        g.stroke()
+      }
     }),
   )
 }

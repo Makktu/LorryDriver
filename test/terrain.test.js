@@ -18,25 +18,26 @@ const down = along(hill, 78, hill.w / 2)
 down[2] += Math.PI
 
 test('national grid orientation, datum, rebasing and tile replacement', () => {
-  assert.equal(terrain.survey(10000, 8540), 67.64)
-  assert.equal(terrain.survey(11425, 9670), 78.83)
+  assert.equal(terrain.survey(10000, 19790), 67.64)
+  assert.equal(terrain.survey(11425, 20920), 78.83)
   const field = new Terrain([origin[0] + 250, origin[1] - 250], { ...pack, tiles: [] })
   const tile = pack.tiles.find(([e, n]) => e === 436500 && n === 276500)
   field.register(tile)
-  assert.equal(field.survey(10250, 8790), terrain.survey(10500, 9040))
+  assert.equal(field.survey(10250, 20040), terrain.survey(10500, 20290))
   field.release(...tile)
-  assert.throws(() => field.survey(10250, 8790), /Missing terrain/)
+  assert.throws(() => field.survey(10250, 20040), /Missing terrain/)
   field.register(tile)
-  assert.equal(field.survey(10250, 8790), 77.5)
+  assert.equal(field.survey(10250, 20040), 77.5)
 })
 
 test('height and grade match across each internal tile boundary', () => {
-  const eps = 0.001
+  // Sample close enough to include steep off-road quarry walls.
+  const eps = 0.0001
   function seam(sample) {
     const y = sample(0),
       l = sample(-eps),
       r = sample(eps)
-    assert(Math.abs(r - l) < 0.002)
+    assert(Math.abs(r - l) < 0.0003)
     assert(Math.abs(r + l - 2 * y) / eps < 0.001)
   }
   for (const [e, n] of pack.tiles) {
@@ -49,19 +50,19 @@ test('height and grade match across each internal tile boundary', () => {
   }
 })
 
-test('every road has continuous coverage and all 38 level pads leave centrelines intact', () => {
+test('every road has continuous coverage and all 60 level pads leave centrelines intact', () => {
   for (const r of roads)
     for (let d = 0; d < r.len; d += 2) {
       const [x, z, a] = along(r, d)
       const y = terrain.height(x, z)
-      assert(y > 45 && y < 200)
+      assert(y > 42 && y < 182)
       assert.equal(y, terrain.roadHeight(x, z))
       assert(
         Math.abs(terrain.pose(x, z, a).grade) < 0.12,
         r.name + ' ' + x + ' ' + z + ' ' + terrain.pose(x, z, a).grade,
       )
     }
-  assert.equal(yards.length, 38)
+  assert.equal(yards.length, 60)
   for (const yard of yards)
     for (const u of [-9, 9])
       for (const v of [18, 26]) {

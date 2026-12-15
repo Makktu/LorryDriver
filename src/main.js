@@ -1,11 +1,14 @@
+import { restore } from './save.js'
+import { trains } from './trains.js'
+import { nearestPump, refuel, pumpAt } from './fuel.js'
 import * as T from 'three'
-import { Climate } from './climate.js'
+import { Climate, TOWN_RATE, ROAD_RATE } from './climate.js'
 import { lighting } from './lighting.js'
 import { rainfall } from './rain.js'
 import { sky, clamp } from './art.js'
 import { buildWorld } from './world.js'
 import { truck, traffic } from './vehicles.js'
-import { localRoads, liftAt, makeYards, wrap, route } from './map.js'
+import { control, matchRoad, locality, localRoads, liftAt, makeYards, wrap, route } from './map.js'
 import { start, drive, resetTruck, Dispatch } from './sim.js'
 import { Sound } from './audio.js'
 import { interfaceUI } from './ui.js'
@@ -54,8 +57,10 @@ function report(event, notice) {
 const weather = new Climate(),
   skyLight = lighting(scene, world, sun, ambient, dome),
   rain = rainfall(scene)
+control.set('Auto', p)
 const job = new Dispatch(yards, report)
 const state = {
+  ai,
   p,
   job,
   sound,
@@ -64,11 +69,18 @@ const state = {
   world,
   chassis: lorry.root,
   weather,
+  control,
   keys,
   nav: route(p.x, p.z, job.target, p.a, p.lift),
   cab: false,
   pause: '',
   until: 0,
+}
+const railView = trains(scene, world, sound)
+function directions() {
+  const nav = route(p.x, p.z, state.stop ?? job.target, p.a, p.lift)
+  nav.stop = state.stop
+  return nav
 }
 const ui = interfaceUI(state, action)
 await world.warm(p.x, p.z).catch(console.warn)
@@ -217,7 +229,7 @@ function recover() {
   }
   return false
 }
-function action(key) {
+function action(key, choice) {
   sound.start()
   if (job.failed) {
     if (key === 'enter') {
@@ -232,6 +244,29 @@ function action(key) {
     }
     return
   }
+  if (key === 'restore' && state.pause === 'menu') {
+    restore(state, choice)
+    camHeading = p.a
+    head = headPitch = orbit = tilt = signalAngle = state.until = 0
+    lag = 4.3
+    navTimer = 0
+    state.nav = directions()
+    pausedFrame = false
+    pause('menu')
+    document.querySelector('.dev-save p').textContent = 'Drive loaded. Press Resume when ready.'
+    return
+  }
+  if (key === 'depot' && state.pause === 'menu') {
+    if (!job.startAt(p, yards[choice])) return
+    state.stop = null
+    camHeading = p.a
+    head = headPitch = orbit = tilt = signalAngle = state.until = 0
+    lag = 4.3
+    state.nav = directions()
+    navTimer = 0
+    pause('')
+    return
+  }
   if (key === 'conditions') {
     head = headPitch = 0
     pause('conditions')
@@ -241,6 +276,10 @@ function action(key) {
     const [, setting, value] = key.split('-')
     if (setting === 'time') {
       weather.offset = (weather.offset + 1440 + Number(value) - weather.minutes) % 1440
+    } else if (setting === 'traffic') {
+      control.set(value, p)
+      state.nav = directions()
+      navTimer = 0
     } else weather[setting] = value
     state.until = 0
     weather.advance(0)
@@ -252,7 +291,8 @@ function action(key) {
     return
   }
   if (key === 'offer' && state.pause === 'map') {
-    job.next()
+    job.next(choice)
+    state.nav = directions()
     ui.render()
     ui.modal('map')
     return
@@ -272,6 +312,18 @@ function action(key) {
   if (state.pause) return
   keys.add(key)
   switch (key) {
+    case 'n':
+      state.stop = state.stop ? null : nearestPump(p)
+      state.nav = directions()
+      report('', state.stop ? 'Diesel stop • ' + state.stop.r.name + ' • N to cancel' : 'Route resumed')
+      break
+    case 'p':
+      refuel(p, job, report)
+      if (p.filling) {
+        state.stop = null
+        navTimer = 0
+      }
+      break
     case 'q':
       head = headPitch = 0
       break
@@ -280,6 +332,10 @@ function action(key) {
       head = headPitch = orbit = tilt = 0
       break
     case 'e':
+      if (pumpAt(p) || !p.fuel) {
+        action('p')
+        break
+      }
       if (!job.interact(p))
         report('', 'Stop inside the marked bay to ' + (job.loaded ? 'unload' : 'load'))
       break
@@ -312,7 +368,7 @@ function action(key) {
       sound.play('horn')
       break
     case 'b':
-      if (!job.wait) {
+      if (!job.wait && !p.filling) {
         p.park = !p.park
         sound.play('air')
       }
@@ -324,6 +380,7 @@ function action(key) {
   }
 }
 window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'SELECT' && e.key !== 'Escape') return
   if (e.ctrlKey || e.altKey || e.metaKey) return
   const k = e.key.toLowerCase()
   if (k === ' ' || k.startsWith('arrow')) e.preventDefault()
@@ -402,6 +459,7 @@ function draw(dt) {
   p.elevation = pose.y
   p.lights = weather.headlights
   ai.sync(p, weather)
+  railView(ai.time(), p)
   world.signals(ai.time())
   rain.update(weather, p)
   walkers.sync(p, job.clock)
@@ -448,12 +506,17 @@ function frame(now) {
   const loading = document.getElementById('loading')
   loading.hidden = ready
   if (!ready) {
-    loading.textContent = world.stream.failed ? 'Retrying map download…' : 'Loading Coventry streets…'
+    loading.textContent = world.stream.failed ? 'Retrying map download…' : 'Loading regional roads…'
     requestAnimationFrame(frame)
     return
   }
   if (!state.pause) {
-    weather.advance(realSeconds)
+    const surface = matchRoad(p.x, p.z, p.a, p.lift)
+    const open = surface.r.motor || (!surface.outside && locality(p.x, p.z) === 'Warwickshire')
+    weather.advance(realSeconds, open ? ROAD_RATE : TOWN_RATE)
+    const revision = control.revision
+    control.advance(realSeconds, p, weather)
+    if (revision !== control.revision) navTimer = 0
     weather.wipe(dt)
     if (weather.swish && state.cab) sound.play('swish')
     const target = job.target
@@ -474,7 +537,7 @@ function frame(now) {
       }
     }
     if ((navTimer -= dt) <= 0 || job.target !== target) {
-      state.nav = route(p.x, p.z, job.target, p.a, p.lift)
+      state.nav = directions()
       navTimer = 0.12
     }
     sound.update(p, state.cab, !!state.pause, weather)

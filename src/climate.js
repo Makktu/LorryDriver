@@ -1,6 +1,8 @@
 import { clamp, tau } from './art.js'
 
-export const DAY_SECONDS = 300
+export const TOWN_RATE = 3,
+  ROAD_RATE = 15
+export const DAY_SECONDS = 86400 / ROAD_RATE
 export const weatherModes = ['Auto', 'Rain', 'Fog', 'Overcast', 'Drizzle', 'Clear']
 export const wipeModes = ['Auto', 'Off', 'Intermittent', 'Normal', 'Fast']
 export const lampModes = ['Auto', 'On', 'Off']
@@ -48,6 +50,8 @@ function automatic(t) {
 export class Climate {
   elapsed = 0
   offset = 0
+  rate = ROAD_RATE
+  gameSeconds = 0
   mode = 'Auto'
   lights = 'Auto'
   wiper = 'Auto'
@@ -77,10 +81,12 @@ export class Climate {
     this.lights = order[(order.indexOf(this.lights) + 1) % order.length]
     this.advance(0)
   }
-  advance(dt) {
+  advance(dt, rate = this.rate) {
+    this.rate = rate
+    this.gameSeconds = (this.gameSeconds + dt * rate) % 86400
     this.elapsed += dt
-    const t = this.elapsed % DAY_SECONDS
-    const minute = (510 + this.offset + (t * 1440) / DAY_SECONDS) % 1440
+    const t = (this.gameSeconds / 86400) * 300
+    const minute = (510 + this.offset + this.gameSeconds / 60) % 1440
     this.minutes = Math.floor(minute)
     this.clock = [Math.floor(this.minutes / 60), this.minutes % 60]
       .map((x) => String(x).padStart(2, '0'))

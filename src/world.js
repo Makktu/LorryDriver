@@ -1,3 +1,9 @@
+import { stations } from './fuel.js'
+import { forecourt } from './forecourt.js'
+import { groundCover, coverAt, countryside, railTexture, verges, hedgeLeaves } from './countryside.js'
+import { clearFront } from './heritage.js'
+import { gantries } from './gantries.js'
+import { motorwayFurniture } from './motorway-art.js'
 import { roundel, markings, signalHeads } from './markings.js'
 import * as T from 'three'
 import {
@@ -6,6 +12,7 @@ import {
   canvas,
   texture,
   noise,
+  surfaceGrain,
   rng,
   tau,
   wallTex,
@@ -13,6 +20,9 @@ import {
   panel,
   canopy,
   windows,
+  townClock,
+  thatch,
+  gable,
 } from './art.js'
 import { footprintIndex, wooded, town } from './buildings.js'
 import { surfaces, surfaceMaterials } from './surfaces.js'
@@ -23,14 +33,28 @@ import { liftAt, width, height, graph, localRoads, nearby, along, distance } fro
 export function buildWorld(root, allYards, load) {
   const mat = (map) => new T.MeshLambertMaterial({ map })
   const stone = noise(228, 33),
-    grass = noise(219, 56)
+    grass = surfaceGrain('grass')
   const normal = mat(null),
     brick = mat(wallTex()),
     tiles = mat(wallTex(true)),
     grain = mat(stone)
   const houseBricks = wallTex()
   houseBricks.repeat.set(2, 2)
+  const clock = townClock()
+  const ruralUniforms = { rippleTime: { value: 0 }, skyTint: { value: new T.Color() } }
   const shapes = {
+    glow: [cube, new T.MeshBasicMaterial()],
+    spray: [
+      flat,
+      new T.MeshLambertMaterial({ map: hedgeLeaves(), side: T.DoubleSide, alphaTest: 0.45 }),
+    ],
+    ballast: [cube, mat(railTexture())],
+    silo: [new T.CylinderGeometry(0.5, 0.5, 1, 14), grain],
+    bush: [new T.IcosahedronGeometry(0.65, 0), mat(grass)],
+    thatch: [cube, mat(thatch())],
+    clock: [flat, clock.material],
+    gable: [gable(), normal],
+    dome: [new T.SphereGeometry(0.5, 16, 10), normal],
     facade: [cube, mat(houseBricks)],
     box: [cube, normal],
     brick: [cube, brick],
@@ -79,8 +103,15 @@ export function buildWorld(root, allYards, load) {
       g.fillRect(0, 0, w, h)
     }),
   )
-  const surfacesKit = surfaceMaterials(grass, stone, noise(213, 57), wearMap)
+  const surfacesKit = surfaceMaterials(
+    grass,
+    stone,
+    surfaceGrain('asphalt'),
+    wearMap,
+    surfaceGrain('paving'),
+  )
   const buildingsKit = {
+    stucco: new T.MeshLambertMaterial({ map: stone, vertexColors: true, side: T.DoubleSide }),
     brick: new T.MeshLambertMaterial({ map: wallTex(), vertexColors: true, side: T.DoubleSide }),
     tile: new T.MeshLambertMaterial({ map: wallTex(true), vertexColors: true, side: T.DoubleSide }),
   }
@@ -98,11 +129,13 @@ export function buildWorld(root, allYards, load) {
   const ground = [],
     lamps = [],
     people = [],
+    corridors = [],
     buildings = []
   function create(tile, raw, terrain) {
     const scene = new T.Group()
     const iterator = populate(tile, raw, terrain, scene)
     function dispose() {
+      equipment.release(tile.id)
       iterator.return()
       scene.removeFromParent()
       const resources = new Set()
@@ -135,8 +168,13 @@ export function buildWorld(root, allYards, load) {
   function* populate(tile, raw, terrain, scene) {
     const owns = (x, z) => home(x, z) === tile.id
     const roads = localRoads(tile.cx, tile.cz, size / 2 + 16)
+    const pumps = stations.filter((y) => owns(...y.bay))
     const yards = allYards.filter((y) => owns(...y.bay))
-    const buildings = raw.get(tile.id).buildings
+    const { buildings, rural = [] } = raw.get(tile.id)
+    const cover = (x, z, pad) => coverAt(rural, x - tile.x, z - tile.z, pad)
+    const fields = rural.some(([k]) => k === 'crop' || k === 'meadow')
+    const country = fields && buildings.length < 24
+    const water = rural.some(([k]) => ['canal', 'water', 'river', 'stream'].includes(k))
     const context = footprintIndex(
       tile.needs.flatMap((k) => raw.get(k).buildings),
       tile,
@@ -151,9 +189,21 @@ export function buildWorld(root, allYards, load) {
       batches = new Map()
     const o = new T.Object3D(),
       color = new T.Color()
-    const rand = rng(106 + tile.i * 3391 + tile.j * 53353),
+    const rand = rng(106 + tile.i * 3391 + (tile.j - 45) * 53353),
       pick = (a) => a[Math.floor(rand() * a.length)]
-    yield* surfaces(scene, terrain, ground, cells, surfacesKit, yards, roads, tile, owns)
+    const grassMat = groundCover(surfacesKit.grassMat, tile, rural, ruralUniforms)
+    yield* surfaces(
+      scene,
+      terrain,
+      ground,
+      cells,
+      { ...surfacesKit, grassMat },
+      [...yards, ...pumps],
+      roads,
+      tile,
+      owns,
+      country,
+    )
     let current
     function rise(x, z) {
       if (!current?.profile) return 0
@@ -215,11 +265,9 @@ export function buildWorld(root, allYards, load) {
         const [X, Z] = pt(u, v)
         add(shape, X, y, Z, w, h, d, col, a, tilt, roll, level)
       }
-      return { box, pt }
+      return { box, pt, obstacle: (u, v, w, d) => solid(...pt(u, v), w, d, a) }
     }
-    const localYards = allYards.filter(
-      (y) => Math.abs(y.x - tile.cx) < 230 && Math.abs(y.z - tile.cz) < 230,
-    )
+    const localYards = pads.filter((y) => Math.abs(y.x - tile.cx) < 230 && Math.abs(y.z - tile.cz) < 230)
     const inYard = (x, z, pad = 0) => localYards.some((y) => y.inside(x, z, pad))
     const avoid = []
     function lamp(x, z, a, side) {
@@ -268,7 +316,31 @@ export function buildWorld(root, allYards, load) {
           }
         }
       }
+      if (water && !r.profile) {
+        for (let s = 1.5; s < r.len; s += 3) {
+          const [x, z, a] = along(r, s)
+          if (!owns(x, z) || cover(x, z, 2) !== 'water' || inYard(x, z, 5)) continue
+          const { box, pt } = frame(x, z, -a)
+          for (const side of [-1, 1]) {
+            const u = side * (r.w + (country && !r.motor ? 0.61 : 1.82))
+            if (nearby(...pt(u, 0), r).d < 6) continue
+            const pitch = terrain.pose(x, z, a, 1.5, 1.5).pitch
+            box(u, 0.31, 0, 0.42, 0.86, 3.14, 0x927665, 'brick', pitch)
+            box(u, 0.79, 0, 0.51, 0.16, 3.16, 0xc7bda6, 'box', pitch)
+            box(u, 1.05, 0, 0.075, 0.42, 0.075, 0x46575a)
+            box(u, 1.25, 0, 0.09, 0.11, 3.1, 0x46575a, 'box', pitch)
+          }
+        }
+      }
       markings(r, { owns, add, frame, heads, scene, levelAt, signs })
+      if (r.motor) {
+        motorwayFurniture(r, { owns, scene, levelAt, frame, add, solid })
+        continue
+      }
+      if (country && !r.profile && !r.ring) {
+        verges(tile, rural, r, { frame, solid, terrain, cover, owns, built, inYard })
+        continue
+      }
       const major = r.name === 'St James Lane'
       if (r.ring) {
         if (r.exit) {
@@ -360,10 +432,17 @@ export function buildWorld(root, allYards, load) {
       }
     }
     current = null
-    yield* town(scene, cells, frame, solid, inYard, terrain, buildings, context, buildingsKit)
+    for (const site of pumps) forecourt(scene, site, frame, terrain)
+    const railLift = yield* countryside(tile, raw, terrain, { frame, solid, inYard, built })
+    yield* town(scene, cells, frame, solid, inYard, terrain, buildings, context, buildingsKit, cover)
     const greens = [0x61903d, 0x729a41, 0x467444, 0x688747, 0x859d45, 0x407650, 0x798f41, 0x9fa94c]
     function tree(x, z, s) {
+      if (clearFront(x, z) || cover(x, z, 2)) return
       const root = pick(greens)
+      // Vary tree habits without changing the placement seed.
+      const habit = Math.sin(x * 1.2 + z * 0.79)
+      const breadth = habit > 0.76 ? 0.64 : habit < -0.65 ? 1.13 : 1
+      const height = habit > 0.76 ? 1.32 : habit < -0.65 ? 0.86 : 1
       solid(x, z, 0.32 * s, 0.32 * s)
       add('round', x, 2.18 * s, z, 0.47 * s, 4.5 * s, 0.47 * s, 0x604632)
       for (const k of [-1, 1])
@@ -388,12 +467,12 @@ export function buildWorld(root, allYards, load) {
         const col = new T.Color(root).multiplyScalar(0.76 + rand() * 0.45 + (i === 0 ? 0.29 : 0))
         add(
           'leaf',
-          x + b * Math.sin(a),
-          y,
-          z + b * Math.cos(a),
-          r,
-          r * (1 + rand() * 0.45),
-          r,
+          x + breadth * b * Math.sin(a),
+          4 * s + (y - 4 * s) * height,
+          z + breadth * b * Math.cos(a),
+          r * breadth,
+          r * height * (1 + rand() * 0.45),
+          r * breadth,
           col,
           a,
           (rand() - 0.5) * 0.5,
@@ -409,10 +488,11 @@ export function buildWorld(root, allYards, load) {
       const forest = wooded(x, z)
       if (!forest && rand() > 0.16) continue
       const n = nearby(x, z)
-      if ((n.r && n.d < n.r.w + 4) || inYard(x, z, 4) || built(x, z, 3.6)) continue
+      if ((n.r && n.d < n.r.w + (n.r.motor ? 8 : 4)) || inYard(x, z, 4) || built(x, z, 3.6)) continue
       tree(x, z, forest ? 0.95 + rand() * 0.84 : 0.71 + rand() * 0.7)
     }
     for (const r of roads) {
+      if (r.motor) continue
       const verge = rng(r.id)
       for (let s = 8; s < r.len; s += 18 + verge() * 15) {
         const [x, z] = along(r, s, (verge() < 0.5 ? -1 : 1) * (r.w + 2.85))
@@ -546,32 +626,62 @@ export function buildWorld(root, allYards, load) {
           grid.get(id).push(b)
         }
     }
-    const walkers = pedestrians(scene, allYards, terrain, roads, built, owns)
-    return { cells, lamps, ground, buildings, walkers, grid, lights: signalHeads(scene, heads) }
+    const walkers = pedestrians(scene, localYards, terrain, roads, built, owns)
+    const corridors = rural
+      .filter(([k]) => ['rail', 'river', 'canal'].includes(k))
+      .map(([k, , line]) => [k, '', line.map(([x, z]) => [x + tile.x, z + tile.z])])
+    return {
+      cells,
+      lamps,
+      ground,
+      buildings,
+      walkers,
+      grid,
+      cover,
+      corridors,
+      railLift,
+      lights: signalHeads(scene, heads),
+    }
   }
-  const stream = createStream(allYards, create, load)
+  const pads = [...allYards, ...stations]
+  const stream = createStream(pads, create, load)
+  const equipment = gantries(stream)
   let revision = -1
   function refresh() {
+    equipment.refresh()
     const token = stream.stats.built + stream.stats.released
     if (token === revision) return
     revision = token
-    ground.length = lamps.length = people.length = buildings.length = 0
+    corridors.length = ground.length = lamps.length = people.length = buildings.length = 0
     for (const c of stream.active.values()) {
       ground.push(...c.ground)
       lamps.push(...c.lamps)
       people.push(...c.walkers.people)
+      corridors.push(...c.corridors)
       buildings.push(...c.buildings)
     }
   }
   return {
     ...stream,
+    reloadYards() {
+      pads.splice(0, pads.length, ...allYards, ...stations)
+      stream.reset()
+      refresh()
+    },
+    corridors,
+    ruralUniforms,
+    submerged(x, z) {
+      return stream.active.get(home(x, z))?.cover(x, z) === 'water'
+    },
     signals(time) {
+      equipment.flash(time)
       for (const t of stream.active.values()) t.lights(time)
     },
     stream,
     lamps,
     ground,
     buildings,
+    clock,
     windows: shapes.litWindow[1],
     roadMaterial: surfacesKit.road,
     async warm(x, z) {
@@ -580,6 +690,7 @@ export function buildWorld(root, allYards, load) {
     },
     obstaclesAt(x, z) {
       const out = []
+      equipment.obstacles(out)
       const id = Math.floor(x / 24) + 100000 * Math.floor(z / 24)
       for (const c of stream.active.values()) {
         const list = c.grid.get(id)

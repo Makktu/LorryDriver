@@ -116,6 +116,11 @@ export function windscreen(scene) {
   scene.add(glass)
   const trails = []
   function advance(w, speed) {
+    if (w.elapsed < last) {
+      last = -1
+      moisture = 0
+      trails.length = 0
+    }
     const dt = last < 0 ? 0.1 : Math.min(0.18, w.elapsed - last)
     if (last >= 0 && dt < 0.013) return
     if (w.rain > 0.005) moisture = 1

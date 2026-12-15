@@ -14,15 +14,17 @@ export class Terrain {
     this.origin = origin
     this.size = pack.size
     this.step = pack.step
-    this.stride = pack.size / pack.step + 3
+    this.bounds = pack.lidarBounds
     this.tiles = new Map()
     this.pads = new Map()
     this.corrections = new Map()
     for (const tile of pack.tiles) this.register(tile)
   }
-  register([e, n, base, encoded]) {
+  register([e, n, base, encoded, step = this.step, border]) {
     if (!this.tiles.has(e)) this.tiles.set(e, new Map())
-    this.tiles.get(e).set(n, { base, encoded })
+    const tile = { base, encoded, step }
+    if (border) tile.outer = { base: border[0], encoded: border[1], step: border[2] }
+    this.tiles.get(e).set(n, tile)
   }
   release(e, n) {
     this.tiles.get(e)?.delete(n)
@@ -34,7 +36,15 @@ export class Terrain {
       n = Math.floor(N / this.size) * this.size
     const tile = this.tiles.get(e)?.get(n)
     if (!tile) throw Error('Missing terrain tile at ' + e + ', ' + n)
-    const w = this.stride
+    const y = this.sample(tile, E - e, N - n)
+    if (!tile.outer) return y
+    const [, south, east, north] = this.bounds
+    const t = Math.min(1, Math.min(N - south, east - E, north - N) / 225)
+    const outer = this.sample(tile.outer, E - e, N - n)
+    return outer + (y - outer) * t * t * (3 - 2 * t)
+  }
+  sample(tile, dx, dz) {
+    const w = this.size / tile.step + 3
     if (!tile.data) {
       const bytes = atob(tile.encoded)
       if (bytes.length !== w * w * 2) throw Error('Invalid elevation grid')
@@ -43,8 +53,8 @@ export class Terrain {
         (_, i) => bytes.charCodeAt(i * 2) + 256 * bytes.charCodeAt(i * 2 + 1),
       )
     }
-    const X = (E - e) / this.step,
-      Y = (N - n) / this.step
+    const X = dx / tile.step,
+      Y = dz / tile.step
     const col = Math.floor(X),
       j = Math.floor(Y),
       u = X - col
