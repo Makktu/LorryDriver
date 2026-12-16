@@ -1,3 +1,4 @@
+import { post } from './career.js'
 import data from './forecourts.json' with { type: 'json' }
 import { roads, along, distance, route } from './map.js'
 
@@ -72,7 +73,7 @@ export function refuel(p, job, report) {
     if (p.fuel > 0) return report('', 'Press N for directions to a diesel pump')
     p.park = true
     p.fuel = 15
-    job.earnings -= 80
+    post(job, 'fuel', -80)
     report('air', 'Roadside diesel • 15 L • £80')
     return
   }
@@ -93,7 +94,7 @@ export function fuelStep(p, job, dt, report) {
     p.fuel = Math.min(100, p.fuel + dt * 10)
     const litres = p.fuel - p.fillStart,
       cost = Math.round(litres * price)
-    job.earnings -= cost - p.fillCost
+    post(job, 'fuel', p.fillCost - cost)
     p.fillCost = cost
     if (p.fuel >= 100) {
       p.filling = false
@@ -106,7 +107,7 @@ export function fuelStep(p, job, dt, report) {
     return
   }
   const old = p.fuel
-  const mass = job.loaded ? job.weight : 0
+  const mass = (job.loaded && (!p.trailer || p.trailer.coupled) ? job.weight : 0) + (job.tier ?? 0) * 2
   const burn =
     0.00023 + 0.00019 * p.engineLoad + 0.000009 * mass + 0.0004 * Math.max(0, p.grade * Math.sign(p.v))
   p.fuel = Math.max(0, old - dt * (Math.abs(p.v) * burn + 0.00045))

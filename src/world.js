@@ -594,8 +594,6 @@ export function buildWorld(root, allYards, load) {
           box(u, 1.11, v + 0.91, 0.52, 0.31, 0.03, 0xe6e1d5)
           box(k * (wall - 6 + (j % 2) * 2), 0.12, 10 + Math.floor(j / 2) * 2, 1.9, 0.24, 1.9, 0x84552e)
         }
-        box(k * 9, 0.033, 17, 0.16, 0.027, 8, 0xffe6ac)
-        box(0, 0.033, 17 + k * 4, 18, 0.027, 0.16, 0xffe6ac)
       }
     }
 
@@ -618,7 +616,7 @@ export function buildWorld(root, allYards, load) {
     const grid = new Map()
     const cellId = (x, z) => Math.floor(x / 24) + 100000 * Math.floor(z / 24)
     for (const b of solids) {
-      const r = b.r + 4.22
+      const r = b.r + 7
       for (let x = b.x - r; x <= b.x + r + 24; x += 24)
         for (let z = b.z - r; z <= b.z + r + 24; z += 24) {
           const id = cellId(x, z)
@@ -637,6 +635,7 @@ export function buildWorld(root, allYards, load) {
       buildings,
       walkers,
       grid,
+      built,
       cover,
       corridors,
       railLift,
@@ -670,6 +669,15 @@ export function buildWorld(root, allYards, load) {
     },
     corridors,
     ruralUniforms,
+    clearView(a, b) {
+      const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2)
+      for (let i = 1; i < steps; i++) {
+        const x = a.x + ((b.x - a.x) * i) / steps,
+          z = a.z + ((b.z - a.z) * i) / steps
+        if (stream.active.get(home(x, z))?.built(x, z, 0)) return false
+      }
+      return true
+    },
     submerged(x, z) {
       return stream.active.get(home(x, z))?.cover(x, z) === 'water'
     },
@@ -684,8 +692,8 @@ export function buildWorld(root, allYards, load) {
     clock,
     windows: shapes.litWindow[1],
     roadMaterial: surfacesKit.road,
-    async warm(x, z) {
-      await stream.warm(x, z)
+    async warm(x, z, progress) {
+      await stream.warm(x, z, { progress })
       refresh()
     },
     obstaclesAt(x, z) {

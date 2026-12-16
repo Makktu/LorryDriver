@@ -8,13 +8,43 @@ You can drive from Willenhall to Rugby, Leamington Spa, Nuneaton, Bedworth and H
 
 Press **M** and choose **Streets only** to inspect the street network and building footprints without the freight overlays. Use the mouse wheel or **+** and **−** to zoom, drag to pan and double-click or choose **Fit** to reset. The map is north-up. Hover over a street for its name and British National Grid coordinates and model height in metres above Ordnance Datum Newlyn (ODN). Choose **Show route** to see the depots and delivery preview again. Press **M** to drive.
 
+## Driving career
+
+**New Game** starts on Day 1 with £0. **Load Game** opens the browser slot or imports a JSON file. Use **Esc → Main menu** to look at the controls or switch games. Resume returns to your current drive.
+
+Delivery pay after damage, diesel, roadside fuel callouts, pedestrian penalties and police fines all affect one running balance. You can go into debt and work it off. Midnight resets only the daily net. Press **Esc** to see that figure, your career totals and the last ticket. Older saves retain cash and job count, with new accounting starting on import.
+
+Marked patrols flash their blue lights when they witness an offence. Their view depends on distance, direction, weather, buildings, tall vehicles and bridge levels. The fictional fines are £65 for speeding, £120 for crossing a red light, £150 for going the wrong way on a motorway or hitting a closed railway barrier, and £180 for a vehicle collision. Each adds 2% of your positive balance, rounded down to whole pounds. Continuous speeding is charged once until you drive legally for two seconds.
+
+## Lorry dealership
+
+Open **Esc → Lorry dealership** to compare all five lorries. Stop with an empty body, finish any refuelling and leave space at both ends. Select **Trade in**, review the new balance and confirm. The dealership charges or refunds the difference immediately and applies the parking brake. Press **B** after resuming. Your route stays the same and the collection changes to a load in the new weight class. Save manually to keep the upgrade.
+
+| Lorry | Axles | Length | Wheel power | Payload | Freight premium | List price |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| City 180 | 2 | 8.2 m | 180 kW | 9.7 t | — | £18,000 |
+| Regional 280 | 3 | 9.4 m | 280 kW | 15.5 t | 45% | £24,000 |
+| Atlas 380 | 4 | 10.6 m | 380 kW | 20 t | 90% | £48,000 |
+
+Any model can be exchanged for any other model. The City earns £12,000 in trade-in credit, so you can go straight to the Meridian for £76,000 or the Titan for £130,000. Premiums apply to the distance and payload payout before damage deductions. Older saves start with the City.
+
+## Articulated haulage
+
+The **Meridian 440** takes up to 25 tonnes with a 135% freight premium. The **Titan 520** takes up to 29 tonnes with a 180% premium. Both are 16.4 m six-axle combinations with a 13.6 m box trailer. Stop clear of the pickup bay to trade. Your new tractor starts at your position and the trailer waits in the marked collection bay.
+
+1. Drive to the pickup and point the tractor out of the yard. Use **Y** to toggle overhead view. Hold **Shift** at manoeuvring speed for creep mode, then use **S** to back the fifth wheel under the kingpin. Use **B** to release the parking brake if it is set.
+2. Stop within 0.58 m of the pin, with less than 0.36 m lateral error and about 12° of articulation or less. Press **U** to couple, then **E** to load. The landing legs retract automatically.
+3. Allow for the trailer cutting inside corners. In reverse, small steering inputs build angle. Straighten the tractor as the trailer turns. Pull forward if the jackknife warning appears.
+4. Reverse into the destination bay facing the exit. Align the trailer with the door to within about 7°, with the centre and rear within 1.05 m of the centreline and less than 1 m of depth error. The bay turns green. Stop, press **U** to lower the legs and release, then **E** to unload before driving away. Release is available only at the active bay.
+5. The next contract starts at the same depot. Couple again or pull clear and trade up. Manual saves preserve the trailer pose and coupling. The developer depot picker starts the tractor lined up a few metres ahead of a parked trailer for practice.
+
 ## Developer saves
 
-Press **Esc** to open **Developer · Save game**. Saving and loading are manual. Starting the game always starts a new drive.
+Press **Esc** to open **Developer · Save game**. Saving and loading are manual. Save before closing the game to keep your career. A new game leaves the browser slot intact until you manually replace it.
 
 - **Save in browser** replaces the single local slot for this browser and site. Clearing site data removes it.
 - **Download JSON** exports the current drive to a dated file and leaves the local slot alone. Use this for backups or to move a drive to another computer.
-- **Load** offers the browser slot or a JSON file from a compatible build. Loading replaces the current drive and stays paused until you resume. Importing a file does not overwrite the browser slot.
+- **Load** offers the browser slot or a JSON file from a compatible build. Loading from the pause menu stays paused until you resume. Loading from the title screen starts driving immediately. Importing a file does not overwrite the browser slot.
 
 The save includes the depot layout, offers, current job and cargo, balance, lorry and fuel, camera mode, weather, time, diesel detour, motorway incidents and railway timings. Surrounding traffic and pedestrians repopulate. Use JSON if the browser denies local storage or when switching between the hosted and standalone versions.
 
@@ -96,7 +126,7 @@ The display beside the clock shows your height and the gradient in the direction
 
 Try **Dunsmore Avenue** between the Stretton Avenue and St James Lane ends. The south-east run climbs, with a gradient around 5–6% on part of the road. Use **M → Next load offer** before loading to select the heaviest cargo, **Machine parts (9.7 t)**.
 
-The simulated rigid weighs 8.3 tonnes empty and up to 18 tonnes loaded. The engine has a low-speed torque limit and 180 kW net wheel power cap. Gravity acts along the gradient between the axles. A heavy load leaves less power per tonne to climb and reduces the effect of engine braking downhill. Watch the speed on a descent even with cruise set. The gearbox holds a lower gear under load and the engine note and fuel use respond to demand. Automatic hill hold keeps a stationary lorry still until you drive or reverse. The parking brake remains available with **B**.
+The starting City 180 weighs 8.3 tonnes empty and up to 18 tonnes loaded. The engine has a low-speed torque limit and 180 kW net wheel power cap. Gravity acts along the gradient between the axles. A heavy load leaves less power per tonne to climb and reduces the effect of engine braking downhill. Watch the speed on a descent even with cruise set. The gearbox holds a lower gear under load and the engine note and fuel use respond to demand. Automatic hill hold keeps a stationary lorry still until you drive or reverse. The parking brake remains available with **B**.
 
 These controlled runs use the same straight portion of Dunsmore Avenue in each direction. The braking figures start when the brakes are applied, with no reaction time. The simulator simplifies engine, tyre and brake behaviour.
 
@@ -118,6 +148,14 @@ For a comparison, try **Space** from 30 mph on the opening straight in clear wea
 | Empty | 11.1 m | 18.0 m |
 | Palletised goods (6.4 t) | 12.7 m | 23.6 m |
 | Machine parts (9.7 t) | 13.5 m | 27.2 m |
+
+## Local buses
+
+Inside Coventry’s OpenStreetMap boundary (relation 162370), buses use the grey and blue electric double-decker. Hinckley and Burbage use turquoise single-deckers within the 3.8 km Hinckley area. Other locations, including Kenilworth, use cream, blue and orange single-deckers. The artwork is a stylised interpretation of the supplied photos.
+
+The route index matches 42 service patterns to 4,199 OSM way IDs. A bus favours mapped corridors when entering traffic. Its destination display uses the local road and travel direction, with nearby service choices for unmatched streets. The displays stay stable through individual turns. These are ambient vehicles following the traffic simulation, with approximate destinations and no timetabled stops.
+
+Try St James Lane for Willenhall services, Foleshill Road towards Bedworth, or the roads around Kenilworth for the 11 and X17. Reference material includes [National Express Coventry](https://nxbus.co.uk/coventry/tickets-prices/coventry-city-centre-hop), [Stagecoach Midlands](https://www.stagecoachbus.com/promos-and-offers/midlands/west-midlands-bus-alliance), [Warwickshire bus maps](https://www.warwickshire.gov.uk/busroutemaps) and Arriva’s [7](https://www.arrivabus.co.uk/services/AMD_HK_7), [158](https://www.arrivabus.co.uk/services/AMD_HK_158) and [X6](https://www.arrivabus.co.uk/services/AMD_HK_X6). Older mapped patterns and local variants may differ from current services.
 
 ## Sharing the road
 
@@ -186,6 +224,7 @@ node scripts/pack.js
 .checks/map-tools/bin/python scripts/countryside.py .checks/warwickshire.pbf .checks/leics.pbf .checks/west-midlands.osm.pbf
 .checks/map-tools/bin/python scripts/services.py .checks/warwickshire.pbf .checks/leics.pbf .checks/west-midlands.osm.pbf
 node scripts/forecourts.js
+.checks/map-tools/bin/python scripts/buses.py .checks/west-midlands.osm.pbf .checks/warwickshire.pbf .checks/leics.pbf
 .checks/map-tools/bin/python scripts/rules.py .checks/west-midlands.osm.pbf .checks/warwickshire.pbf .checks/leics.pbf
 node scripts/profiles.js
 .checks/map-tools/bin/python scripts/structures.py .checks/west-midlands.osm.pbf .checks/warwickshire.pbf .checks/leics.pbf

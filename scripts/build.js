@@ -25,7 +25,7 @@ const archives = [...Object.values(region.manifest), 'overview'].map(
     '</script>',
 )
 const offline = html
-  .replace('</head>', () => archives.join('') + '</head>')
+  .replace('</body>', () => archives.join('') + '</body>')
   .replace(
     jsTag[0],
     () => '<script type="module">' + js.replaceAll('</script', '<\\/script') + '</script>',

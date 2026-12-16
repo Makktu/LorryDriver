@@ -1,3 +1,9 @@
+import { jobBoard } from './jobs.js'
+import { guide, angle } from './artic.js'
+import { spec } from './fleet.js'
+import { showroom } from './showroom.js'
+import { money, offences } from './career.js'
+import busRoutes from './bus-routes.json' with { type: 'json' }
 import { saveMenu } from './save-menu.js'
 import { pumpAt, fuelColour, price, litres } from './fuel.js'
 import { crossings } from './railway.js'
@@ -55,7 +61,6 @@ import {
 } from './nav.js'
 import {
   control,
-  towns,
   locality,
   district,
   nearby,
@@ -111,12 +116,13 @@ const html = (id, val) => {
     return true
   }
 }
-const bind = [
+export const bind = [
   ['Accelerate', 'W / ↑'],
   ['Brake, then reverse', 'S / ↓'],
   ['Steer', 'A / D'],
   ['Air brake', 'Space'],
   ['Load or unload', 'E'],
+  ['Job board', 'K'],
   ['Route to diesel / cancel', 'N'],
   ['Refuel / stop pump', 'P'],
   ['Cab / follow', 'C'],
@@ -136,6 +142,8 @@ const bind = [
   ['Recover to road', 'R'],
   ['Sound', 'V'],
   ['Pause', 'Esc'],
+  ['Couple / release', 'U'],
+  ['Artic overhead', 'Y'],
 ]
 export function interfaceUI(state, action) {
   const { p, job, sound, yards, weather } = state
@@ -151,7 +159,7 @@ export function interfaceUI(state, action) {
  <button id="diesel" class="panel" data-key="n" title="N • Route to diesel or cancel"><span>DIESEL</span><b id="litres"></b><i></i></button><div id="speed"><canvas id="dial"></canvas><div id="gear"></div><div id="limit" class="limit">30</div></div>
  <div id="nav" class="panel" title="Open route map (M)" data-key="m"><div class="row" id="turn"></div><canvas id="mini"></canvas><div id="street" class="row"></div></div>
  <button class="panel" id="help" data-key="escape"><span><kbd>W A S D</kbd> Drive</span><span><kbd>C</kbd> Camera</span><span><kbd>M</kbd> Map</span><span><kbd>Esc</kbd> Menu</span></button>
- <div id="message"></div><div id="status"></div>
+ <div id="hitch" hidden></div><div id="citation" hidden role="status"></div><div id="message"></div><div id="status"></div>
  <div id="touch"><div class="row"><button data-hold="a">${icon('ChevronLeft')}</button><button data-hold="d">${icon('ChevronRight')}</button></div><button data-key="e">Load</button><div class="row"><button data-hold="s">${icon('ArrowDown')}</button><button data-hold="w">${icon('ArrowUp')}</button></div></div>
  <div id="overlay" hidden></div>`
   const refresh = () => createIcons({ icons })
@@ -171,14 +179,30 @@ export function interfaceUI(state, action) {
     }
     btn.onlostpointercapture = () => state.keys.delete(btn.dataset.hold)
   }
+  // Fit the complete pause sheet, including expanded save choices.
+  const fit = () => {
+    const sheet = $('overlay').querySelector('.pause-sheet,.dealer,.jobs')
+    if (sheet)
+      sheet.style.zoom = Math.min(
+        1,
+        (innerWidth - 36) / sheet.offsetWidth,
+        (innerHeight - 36) / sheet.offsetHeight,
+      )
+  }
+  const changes = new MutationObserver(fit)
   function modal(mode) {
+    changes.disconnect()
     const m = $('overlay')
     m.hidden = !mode
     if (!mode) return
+    if (['dealer', 'menu', 'jobs'].includes(mode))
+      changes.observe(m, { childList: true, subtree: true, attributeFilter: ['hidden'] })
+    if (mode === 'jobs') return jobBoard(m, state)
+    if (mode === 'dealer') return showroom(m, state, action)
     if (mode === 'failed') {
       m.innerHTML = `<div class="panel modal" role="alertdialog" aria-modal="true"><small>Contract cancelled</small><h2>Pedestrian collision</h2>
      <p style="margin:16px 0">The job has ended. You lost the delivery fee and incurred a £${job.penalty} penalty.</p>
-     <div class="row details"><b>Session balance</b><strong>${job.earnings < 0 ? '−' : ''}£${Math.abs(job.earnings)}</strong></div>
+     <div class="row details"><b>Career balance</b><strong>${job.earnings < 0 ? '−' : ''}£${Math.abs(job.earnings)}</strong></div>
      <div class="actions row"><button class="primary" data-key="enter">Start a new job &nbsp; ↵</button></div></div>`
       return
     }
@@ -211,19 +235,32 @@ export function interfaceUI(state, action) {
       return
     }
     const big = mode === 'map'
-    m.innerHTML = `<div class="panel modal ${big ? 'large' : ''}" role="dialog" aria-modal="true">
+    m.innerHTML = `<div class="panel modal ${big ? 'large' : 'pause-sheet'}" role="dialog" aria-modal="true">
   <header class="row"><div><small>Westway Logistics &nbsp; / &nbsp; Coventry &amp; Warwickshire</small><h2>${big ? 'Regional route map' : 'Drive paused'}</h2></div><button data-key="escape" title="Close" aria-label="Close">${icon('X')}</button></header>
   ${
     big
-      ? `<div class="row details"><b>${job.from.name} &nbsp; → &nbsp; ${job.to.name}</b><strong>£${job.pay} &nbsp; · &nbsp; ${formatDist(state.nav.dist)} to ${state.stop ? 'diesel' : job.stage}</strong></div>
+      ? `<div class="row details">${job.free ? `<b>Driving empty</b><select id="yard-route" aria-label="Route to depot"></select><strong>${state.stop || job.target ? formatDist(state.nav.dist) : 'All depots'}</strong>` : `<b>${job.from.name} &nbsp; → &nbsp; ${job.to.name}</b><strong>${money(job.pay)} &nbsp; · &nbsp; ${formatDist(state.nav.dist)} to ${state.stop ? 'diesel' : job.stage}</strong>`}</div>
   <div class="mapview"><canvas id="big" aria-label="Regional street and building map"></canvas>
   <button class="layers" aria-pressed="false">Streets only</button>
   <span class="readout" hidden></span>
   <div class="zoom"><button aria-label="Zoom in">+</button><button aria-label="Zoom out">−</button><button aria-label="Fit whole district">Fit</button></div></div>
-  <div class="profile"><div><b>${job.loaded ? 'Remaining route' : 'Haul elevation'}</b><span id="relief"></span></div><canvas id="profile" aria-label="Elevation along delivery route"></canvas></div>
+  <div class="profile" ${job.free && !state.stop && !job.target ? 'hidden' : ''}><div><b>${job.free ? 'Depot route' : job.loaded ? 'Remaining route' : 'Haul elevation'}</b><span id="relief"></span></div><canvas id="profile" aria-label="Elevation along delivery route"></canvas></div>
   <div class="source"><span>1:1 &nbsp; · &nbsp; ${(totalMetres / 1000).toFixed(1)} km of roads &nbsp; · &nbsp; ${buildingCount.toLocaleString('en-GB')} buildings</span><span><a class="export" download="coventry.json">Map data</a> &nbsp; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a> &nbsp; <a href="https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc" target="_blank" rel="noopener" title="© Environment Agency copyright and/or database right 2022. All rights reserved.">LiDAR © Environment Agency 2022 · OGL</a> · Contains OS data © Crown copyright and database right 2026</span></div><p id="haul-status"></p>`
-      : `<p>Follow the yellow route to ${state.stop?.name ?? job.target.name}. Press E at a loading bay or P beside a diesel pump.</p>
-  <section class="dev-save">
+      : `<div class="pause-columns"><div>
+  <section class="account">
+ <div class="row"><small>Career · Day ${job.career.day}</small><strong>${money(job.earnings)}</strong><button data-key="title">Main menu</button></div>
+ <div class="statement">
+ <span>Net today<b>${money(job.earnings - job.career.opening)}</b></span>
+ <span>Trade-ins<b>${money(-job.career.vehicles)}</b></span>
+ <span>Delivery pay<b>${money(job.career.income)}</b></span>
+ <span>Fuel &amp; callouts<b>${money(-job.career.fuel)}</b></span>
+ <span>Penalties<b>${money(-job.career.penalties)}</b></span>
+ <span>Police fines (${job.career.tickets})<b>${money(-job.career.fines)}</b></span>
+ </div>
+ ${job.career.last ? '<p>Last ticket · Day ' + job.career.last.day + ' · ' + offences[job.career.last.kind][0] + ' · −' + money(job.career.last.amount) + '</p>' : ''}
+ </section>
+ <button class="dealer-link" data-key="dealer">${icon('Truck')}<b>Lorry dealership</b><span>${spec(job).name} · ${spec(job).capacity} t</span>${icon('ChevronRight')}</button>
+ <section class="dev-save">
     <small>Developer · Save game</small>
     <div class="actions row">
      <button data-save="browser" title="Replace the local save">${icon('Save')}Save in browser</button>
@@ -246,12 +283,13 @@ export function interfaceUI(state, action) {
     </div>
     <p>Replace the current job and collect here. Your balance stays the same.</p>
   </section>
-  <div id="bindings">${bind.map(([s, k]) => '<div class="row">' + s + '<kbd>' + k + '</kbd></div>').join('')}</div>`
+  </div><aside><small>Driving controls</small><div id="bindings">${bind.map(([s, k]) => '<div class="row">' + s + '<kbd>' + k + '</kbd></div>').join('')}</div>
+ <p>${job.free ? 'Choose a depot on the map or drive to any yard. Stop inside and press K for jobs.' : p.trailer ? 'Reverse under the trailer. U couples, E loads. At delivery reverse into the bay, U releases and E unloads.' : 'Follow the yellow route to ' + (state.stop?.name ?? job.target.name) + '. Press E at a loading bay or P beside a diesel pump.'}</p></aside></div>`
   }
-  <p style="margin-top:12px">${job.count} delivered &nbsp; · &nbsp; ${job.earnings < 0 ? '−' : ''}£${Math.abs(job.earnings)} balance &nbsp; · &nbsp; ${(p.metres / 1000).toFixed(1)} km driven</p>
-  <div class="actions row">${big && !job.loaded && !job.wait ? '<button class="offer" data-key="offer">Next load offer ' + icon('ChevronRight') + '</button>' : ''}${!big ? '<button data-key="conditions">' + icon('Cloud') + 'Weather</button>' : ''}<button data-key="r">${icon('RotateCcw')}Recover</button>
+  <footer class="drive-footer"><p>${job.count} delivered &nbsp; · &nbsp; ${money(job.earnings)} balance &nbsp; · &nbsp; ${(p.metres / 1000).toFixed(1)} km driven</p>
+  <div class="actions row">${big && !job.loaded && !job.wait && (!job.free || job.yardAt(p)) ? '<button class="offer" data-key="k">Job board ' + icon('ChevronRight') + '</button>' : ''}${!big ? '<button data-key="conditions">' + icon('Cloud') + 'Weather</button>' : ''}<button data-key="r">${icon('RotateCcw')}Recover</button>
   <button data-key="${big ? 'menu' : 'm'}">${icon(big ? 'Truck' : 'Map')}${big ? 'Controls' : 'Route map'}</button>
-  <button data-key="escape" class="primary">${icon('Play')}Resume</button></div></div>`
+  <button data-key="escape" class="primary">${icon('Play')}Resume</button></div></footer></div>`
     refresh()
     if (mode === 'menu') {
       saveMenu(m.querySelector('.dev-save'), state, action)
@@ -276,33 +314,32 @@ export function interfaceUI(state, action) {
       picker.querySelector('button').onclick = () => action('depot', Number(depot.value))
     }
     if (big) {
-      const offer = m.querySelector('.offer')
-      if (offer) {
-        const select = document.createElement('select')
-        select.setAttribute('aria-label', 'Choose destination town')
-        select.add(new Option('Choose destination…', ''))
-        const runs = document.createElement('optgroup')
-        runs.label = 'Motorway runs'
-        runs.append(
-          new Option('M6 · Binley to Rugby', 'M6'),
-          new Option('M69 · Willenhall to Hinckley', 'M69'),
-        )
-        select.append(runs)
-        for (const [name] of towns) select.add(new Option(name, name))
-        select.onchange = () => {
-          if (select.value) action('offer', select.value)
+      if (job.free) {
+        const selector = $('yard-route')
+        selector.add(new Option('Choose a depot…', ''))
+        for (const town of [...new Set(yards.map((y) => y.town))].sort()) {
+          const group = document.createElement('optgroup')
+          group.label = town
+          for (const yard of yards
+            .filter((y) => y.town === town)
+            .sort((a, b) => a.name.localeCompare(b.name)))
+            group.append(new Option(yard.name, String(yard.i)))
+          selector.append(group)
         }
-        offer.before(select)
+        selector.value = job.target ? String(job.target.i) : ''
+        selector.onchange = () => action('waypoint', selector.value)
       }
       const c = $('big'),
         w = c.clientWidth,
         h = c.clientHeight
-      const preview = job.loaded || state.stop ? null : route(job.from.x, job.from.z, job.to)
+      const preview = job.free || job.loaded || state.stop ? null : route(job.from.x, job.from.z, job.to)
       const leg = preview ?? state.nav
       const alert = leg.disruption
       const normal = preview
         ? job.via
-        : route(p.x, p.z, state.stop ?? job.target, p.a, p.lift, false).motorways
+        : !state.stop && !job.target
+          ? []
+          : route(p.x, p.z, state.stop ?? job.target, p.a, p.lift, false).motorways
       const bypassed = normal.filter(
         (ref) => !leg.motorways.includes(ref) && control.active.some((e) => e.r.ref === ref),
       )
@@ -321,16 +358,18 @@ export function interfaceUI(state, action) {
             ? 'Diversion around ' + bypassed.join(' / ') + ' delays'
             : ''
         const dist = formatDist(leg.dist + (preview ? 22 : 0))
-        status.textContent = [
-          job.cargo + ' · ' + job.weight + ' t',
-          dist +
-            (preview ? ' haul' : ' remaining') +
-            (leg.motorways.length ? ' via ' + leg.motorways.join(' / ') : ''),
-          text,
-          job.loaded ? 100 - job.damage + '% intact' : 'Awaiting collection',
-        ]
-          .filter(Boolean)
-          .join('   /   ')
+        status.textContent = job.free
+          ? 'Green pins mark depots. Stop inside any yard and press K to see the jobs on offer.'
+          : [
+              job.cargo + ' · ' + job.weight + ' t',
+              dist +
+                (preview ? ' haul' : ' remaining') +
+                (leg.motorways.length ? ' via ' + leg.motorways.join(' / ') : ''),
+              text,
+              job.loaded ? 100 - job.damage + '% intact' : 'Awaiting collection',
+            ]
+              .filter(Boolean)
+              .join('   /   ')
       }
       const view = { x: width / 2, z: height / 2, zoom: 1 },
         base = mapScale(w, h)
@@ -347,6 +386,8 @@ export function interfaceUI(state, action) {
         1,
         Math.min(30, (w - 160) / (east - west + 250) / base, (h - 62) / (south - north + 200) / base),
       )
+      if (job.free && !state.stop && !job.target)
+        Object.assign(view, { x: width / 2, z: height / 2, zoom: 1 })
       const paint = () =>
         mapDraw(fitCanvas(c, w, h), w, h, p, state.nav, yards, job, true, preview, view)
       $('relief').textContent = 'Loading profile…'
@@ -355,6 +396,7 @@ export function interfaceUI(state, action) {
           if (!c.isConnected) return
           view.overview = layer
           paint()
+          if (job.free && !state.stop && !job.target) return
           elevationProfile(
             $('profile'),
             $('relief'),
@@ -379,6 +421,7 @@ export function interfaceUI(state, action) {
         file.textContent = 'Preparing…'
         try {
           const { manifest, pack, ...data } = district
+          data.busRoutes = busRoutes
           data.services = services
           data.forecourts = forecourts
           data.buildings = []
@@ -457,6 +500,23 @@ export function interfaceUI(state, action) {
   let lastDraw = -1,
     prevTarget
   function render() {
+    const hitch = $('hitch')
+    hitch.hidden = !p.trailer
+    if (p.trailer) {
+      const t = p.trailer
+      html(
+        'hitch',
+        '<b>' +
+          (t.coupled
+            ? 'Coupled · ' + Math.round((angle(p.a - t.a) * 180) / Math.PI) + '°'
+            : 'Uncoupled') +
+          '</b> &nbsp; U Hitch · Y View · Shift Creep',
+      )
+    }
+    const citation = $('citation')
+    citation.hidden = !(job.clock < state.ticketUntil)
+    if (!citation.hidden) html('citation', 'Police • ' + state.ticket)
+
     const nav = state.nav,
       spd = Math.abs(p.v) * 2.23694,
       gear = p.park ? 'P' : p.gear === -1 ? 'R' : 'A' + p.gear
@@ -499,16 +559,24 @@ export function interfaceUI(state, action) {
     dirty =
       html(
         'job',
-        `<div class="row"><div class="icon">${icon(job.loaded ? 'PackageCheck' : 'Package')}</div><div><small>${job.loaded ? 'Deliver to' : 'Pick up from'}</small><h1>${job.target.name}</h1></div></div><div id="cargo"><span>${job.cargo} &nbsp; · &nbsp; ${job.weight} t</span><strong>£${job.pay}</strong></div>`,
+        job.free
+          ? `<div class="row"><div class="icon">${icon('Truck')}</div><div><small>Driving empty</small><h1>${job.target?.name ?? 'No active job'}</h1></div></div><div id="cargo">M · Find a depot <strong>K · Jobs</strong></div><div class="bank">Day ${job.career.day} · Balance <b>${money(job.earnings)}</b></div>`
+          : `<div class="row"><div class="icon">${icon(job.loaded ? 'PackageCheck' : 'Package')}</div><div><small>${job.loaded ? 'Deliver to' : 'Pick up from'}</small><h1>${job.target.name}</h1></div></div><div id="cargo"><span>${job.cargo} &nbsp; · &nbsp; ${job.weight} t</span><strong>£${job.pay}</strong></div><div class="bank">Day ${job.career.day} · Balance <b>${money(job.earnings)}</b></div>`,
       ) || dirty
     const [arrow, name, dist] = instruction(p, nav, job)
     dirty = html('turn', icon(arrow) + '<b>' + dist + '</b><span>' + name + '</span>') || dirty
     dirty =
       html(
         'street',
-        '<div>' + icon('Navigation') + nav.road + '</div><span>' + formatDist(nav.dist) + '</span>',
+        '<div>' +
+          icon('Navigation') +
+          nav.road +
+          '</div><span>' +
+          (job.free && !state.stop && !job.target ? '' : formatDist(nav.dist)) +
+          '</span>',
       ) || dirty
     let msg = ''
+    const guidance = job.free ? '' : guide(p, job)
     if (job.wait)
       msg =
         (job.loaded ? 'Unloading' : 'Loading') +
@@ -524,6 +592,8 @@ export function interfaceUI(state, action) {
         '<progress max="100" value="' +
         p.fuel +
         '"></progress>'
+    else if (p.park && ['w', 's', 'arrowup', 'arrowdown'].some((key) => state.keys.has(key)))
+      msg = 'Parking brake on • Press <kbd>B</kbd> to release'
     else if (station && p.fuel < 99.99)
       msg =
         spd > 0.1
@@ -537,6 +607,11 @@ export function interfaceUI(state, action) {
           ? 'Level crossing • Prepare to stop'
           : 'Level crossing • Wait for barriers'
     else if (state.notice && job.clock < state.until) msg = state.notice
+    else if (job.free && job.yardAt(p))
+      msg =
+        spd > 1 ? 'Stop in the yard to browse jobs' : '<kbd>K</kbd> View jobs at ' + job.yardAt(p).name
+    else if (guidance)
+      msg = p.park && !job.inBay ? '<kbd>B</kbd> Release parking brake • ' + guidance : guidance
     else if (job.inBay)
       msg =
         Math.abs(p.v) > 0.45
@@ -545,7 +620,7 @@ export function interfaceUI(state, action) {
     else if (p.park) msg = '<kbd>B</kbd> Release parking brake'
     else if (nav.stop && nav.dist < 45) msg = 'Pull under the green diesel canopy'
     else if (p.fuel <= 10 && !nav.stop) msg = '<kbd>N</kbd> Critical fuel • Find diesel'
-    else if (nav.dist < 36) msg = 'Stop inside the yellow loading bay'
+    else if (!job.free && nav.dist < 36) msg = 'Stop inside the yellow loading bay'
     else if (p.unstable) msg = 'Excess cornering force • Ease off'
     else if (p.motorWarning) msg = p.motorWarning
     else if (nav.disruption && nav.disruption.d < 1450)
@@ -584,7 +659,7 @@ export function interfaceUI(state, action) {
 
     $('help').hidden = spd > 4
     document.querySelector('#touch [data-key=e]').textContent =
-      station || !p.fuel ? 'Diesel' : job.loaded ? 'Unload' : 'Load'
+      station || !p.fuel ? 'Diesel' : job.free ? 'Jobs' : job.loaded ? 'Unload' : 'Load'
     if (!state.cab) {
       const g = fitCanvas($('dial'), 196, 196)
       g.clearRect(0, 0, 196, 196)

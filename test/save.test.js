@@ -1,3 +1,5 @@
+import { couple, aligned } from '../src/artic.js'
+import { trade, quote, fleet } from '../src/fleet.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { snapshot, decode, restore, maxSize } from '../src/save.js'
@@ -100,4 +102,124 @@ test('invalid or incompatible saves do not change the current drive', () => {
     return s
   }
   assert.deepEqual(get(before), get(snapshot(a)))
+})
+
+test('career statements and active fines survive a portable save, including legacy balances', () => {
+  const state = session(() => 0.3)
+  Object.assign(state.job, { earnings: 810, charged: 'speed', fineUntil: { speed: 5 } })
+  Object.assign(state.job.career, {
+    day: 4,
+    income: 900,
+    opening: 900,
+    fines: 90,
+    tickets: 1,
+    last: { day: 4, kind: 'speed', amount: 90 },
+  })
+  const text = snapshot(state)
+  const saved = decode(text, state)
+  assert.equal(saved.weather.dayNumber, 4)
+  assert.deepEqual(saved.job.career, state.job.career)
+  assert.equal(saved.job.charged, 'speed')
+  assert.equal(saved.job.fineUntil.speed, 5)
+  const old = JSON.parse(text)
+  old.job.career.last.kind = 'invalid'
+  assert.throws(() => decode(JSON.stringify(old), state))
+  delete old.job.career
+  const legacy = decode(JSON.stringify(old), state)
+  assert.equal(legacy.job.career.opening, 810)
+  assert.equal(legacy.job.earnings, 810)
+})
+
+test('trade-in quotes, empty-only exchange, freight upgrade and portable ownership', () => {
+  const a = session(() => 0.1),
+    { job, p } = a
+  const base = job.pay,
+    from = job.from,
+    to = job.to
+  assert(!trade(job, p, 1))
+  job.earnings = 42000
+  assert.equal(quote(job, p, 1).cost, 12000)
+  p.v = 2
+  assert(!trade(job, p, 1))
+  p.v = 0
+  job.loaded = true
+  assert(!trade(job, p, 1))
+  job.loaded = false
+  assert(trade(job, p, 1))
+  assert(!trade(job, p, 1))
+  assert.equal(job.from, from)
+  assert.equal(job.to, to)
+  assert.equal(job.earnings, 30000)
+  assert(job.weight > 9.7 && job.pay > base && p.park)
+  const mid = job.pay
+  assert(trade(job, p, 2))
+  assert.equal(job.earnings, 0)
+  assert.equal(job.career.vehicles, 42000)
+  assert(job.weight > 15.5 && job.pay > mid)
+  assert.equal(quote(job, p, 0).cost, -17000)
+  for (const model of fleet) assert(model.loads.every(([, t]) => t <= model.capacity))
+  job.startAt(p, a.yards[1])
+  job.interact(p)
+  job.update(3, p)
+  const b = session(() => 0.8)
+  restore(b, decode(snapshot(a), b))
+  assert.equal(b.job.tier, 2)
+  assert.equal(b.job.loaded, true)
+  assert.equal(b.job.weight, job.weight)
+  assert.equal(b.job.pay, job.pay)
+  assert.equal(b.job.career.vehicles, 42000)
+  assert.equal(b.p.d, 5.3)
+  const bad = JSON.parse(snapshot(a))
+  bad.job.tier = 3
+  assert.throws(() => decode(JSON.stringify(bad), b))
+})
+
+test('portable saves preserve a dropped trailer and a turning laden artic, and reject a broken hitch', () => {
+  const a = session(() => 0.3),
+    b = session(() => 0.2)
+  a.job.earnings = 250000
+  trade(a.job, a.p, 2)
+  trade(a.job, a.p, 3)
+  const dropped = snapshot(a)
+  restore(b, decode(dropped, b))
+  assert.deepEqual(b.p.trailer, a.p.trailer)
+  a.job.startAt(a.p, a.yards[0])
+  ;[a.p.x, a.p.z] = a.job.from.pt(0, 17.4)
+  couple(a.p, a.job)
+  a.job.interact(a.p)
+  a.job.update(3, a.p)
+  a.p.trailer = aligned(a.p, a.p.a + 0.45)
+  const laden = snapshot(a)
+  restore(b, decode(laden, b))
+  assert.equal(b.job.loaded, true)
+  assert.deepEqual(b.p.trailer, a.p.trailer)
+  const broken = JSON.parse(laden)
+  broken.trailer.x += 3
+  assert.throws(() => decode(JSON.stringify(broken), b))
+})
+
+test('the starter can buy either artic directly at the exact price and trade back to a rigid', () => {
+  for (const [tier, price] of [
+    [3, 76000],
+    [4, 130000],
+  ]) {
+    const a = session(() => 0.1),
+      { job, p } = a
+    job.earnings = price - 1
+    assert.equal(quote(job, p, tier).cost, price)
+    assert(!trade(job, p, tier))
+    job.earnings++
+    assert(trade(job, p, tier))
+    assert.equal(job.earnings, 0)
+    assert.equal(p.trailer.coupled, false)
+    assert.equal(decode(snapshot(a), a).job.tier, tier)
+    const refund = fleet[tier].credit - fleet[0].price
+    assert(trade(job, p, 0))
+    assert.equal(job.earnings, refund)
+    assert.equal(job.career.vehicles, price - refund)
+    assert.equal(p.trailer, null)
+    const saved = decode(snapshot(a), a)
+    assert.equal(saved.job.tier, 0)
+    assert.equal(saved.p.trailer, null)
+  }
 })

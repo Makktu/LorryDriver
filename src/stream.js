@@ -146,9 +146,11 @@ export function createStream(yards, create, load = readChunk) {
     stats.buildMs = performance.now() - start
     return desired.every((t) => t.d > 170 || active.has(t.id))
   }
-  async function warm(x, z) {
+  const fraction = () => (raw.size + active.size) / Math.max(1, required.size + desired.length)
+  async function warm(x, z, { progress } = {}) {
     for (;;) {
       update(x, z, 12)
+      progress?.(fraction())
       if (desired.every((t) => active.has(t.id))) return
       if (!pending.size && retry.size) throw Error('Map data unavailable')
       if (pending.size) await Promise.race(pending.values())
@@ -171,6 +173,9 @@ export function createStream(yards, create, load = readChunk) {
     stats,
     update,
     warm,
+    get progress() {
+      return fraction()
+    },
     get failed() {
       return retry.size > 0
     },

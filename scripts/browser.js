@@ -32,6 +32,7 @@ try {
   })
   await page.goto(process.env.SIM_URL || 'http://localhost:5173/')
   await page.waitForFunction(() => window.demo)
+  await page.getByRole('button', { name: 'New Game' }).click()
   const step = async (n) =>
     page.evaluate((n) => {
       const t = window.demo

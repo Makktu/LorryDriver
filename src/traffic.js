@@ -1,3 +1,4 @@
+import { isBusRoad } from './bus-services.js'
 import { foulsCrossing, updateCrossings } from './railway.js'
 import { restriction } from './control.js'
 import { planRules, trafficRules } from './rules.js'
@@ -140,7 +141,7 @@ function upcoming(c) {
 function yieldAt(c, near, p) {
   const m = c.node
   if (!m?.junction || m.delta < 11 + c.d) return false
-  if (m.priority === 6) return false
+  if (m.priority === 6 || m.owner === undefined) return false
   const [x, z] = P[m.id],
     dx = x - p.x,
     dz = z - p.z
@@ -173,10 +174,19 @@ function reserve(cars, owners, clock) {
     groups.get(n.id).push(c)
   }
   for (const [id, group] of groups) {
-    let owner = group.find((c) => c.id === owners.get(id) && c.node.delta < 14 + c.d)
+    // A vehicle held by a give-way line or red signal must not reserve
+    // the junction against the very approach it is waiting to clear.
+    const eligible = group.filter(
+      (c) => c.node.delta < c.d + 4 || c.rules.stop > Math.max(1, c.node.delta - c.d),
+    )
+    if (!eligible.length) {
+      owners.delete(id)
+      continue
+    }
+    let owner = eligible.find((c) => c.id === owners.get(id) && c.node.delta < 14 + c.d)
     if (!owner) {
       // Only the lead vehicle on each approach competes. Age prevents starvation.
-      const lead = group.filter(
+      const lead = eligible.filter(
         (c) =>
           !group.some((b) => c !== b && b.node.delta < c.node.delta && Math.abs(wrap(b.a - c.a)) < 0.44),
       )
@@ -188,7 +198,7 @@ function reserve(cars, owners, clock) {
               0.66 * n.priority -
               0.17 * (clock - c.arrival)
       }
-      owner = lead.sort((a, b) => score(a) - score(b))[0] || group[0]
+      owner = lead.sort((a, b) => score(a) - score(b))[0] || eligible[0]
     }
     owners.set(id, owner.id)
     for (const c of group) c.node.owner = owner.id
@@ -221,6 +231,7 @@ function safeSpeed(c, near, p, people, conditions) {
   let clearance = c.rules.stop
   if (yieldAt(c, near, p)) clearance = Math.min(clearance, Math.max(0, node.delta - c.d - 12))
   let obstacles = [p, ...near, ...people]
+  if (p.trailer) obstacles.push(p.trailer)
   if (motorway) {
     // Look ahead for slip bends and avoid treating a moving convoy as
     // stationary obstacles. Test lateral conflicts on the planned path.
@@ -348,6 +359,12 @@ export function createTraffic(terrain) {
           cars.push(c)
       }
     }
+  // Spread marked patrols through the recycled traffic pool.
+  cars
+    .filter((c) => c.type === 'car')
+    .forEach((c, i) => {
+      c.police = i % 12 === 5
+    })
   let replenish = 0,
     area,
     origin,
@@ -388,13 +405,19 @@ export function createTraffic(terrain) {
       const rev = !r.oneway && (initial ? random() < 0.5 : random() < (inbound ? 0.75 : 0.25))
       const lane = journey(r, s, rev, random)
       const q = lane.sample(0)
-      if (foulsCrossing(q, 6)) continue
+      if (foulsCrossing(q, 6) || (p.trailer && overlaps(q, p.trailer, 5))) continue
       if (
         cars.some((c) => Math.hypot(q.x - c.x, q.z - c.z) < 17 && Math.abs(q.lift - (c.lift ?? 0)) < 4)
       )
         continue
-      const c = far[Math.floor(random() * far.length)]
+      let c = far[Math.floor(random() * far.length)]
+      // Favour mapped corridors while still serving places with sparse route data.
+      if (c.type === 'bus' && (r.motor || (!isBusRoad(r) && random() < 0.64))) {
+        c = far.find((v) => v.type !== 'bus')
+        if (!c) continue
+      }
       Object.assign(c, q, {
+        flashUntil: 0,
         idle: false,
         s: 0,
         v: r.mainline ? Math.min(c.desired * 0.85, (restriction(r, s)?.limit ?? r.limits[0]) * 0.43) : 5,
@@ -438,6 +461,7 @@ export function createTraffic(terrain) {
             (b.x - c.x) ** 2 + (b.z - c.z) ** 2 < (c.v > 13 || c.rules?.road?.motor ? 180 : 48) ** 2,
         )
       }
+      for (const c of cars) if (!c.idle) c.rules = trafficRules(c, p, clock, conditions.grip)
       reserve(cars, owners, clock)
       for (const c of cars) {
         if (c.idle) {
@@ -450,7 +474,7 @@ export function createTraffic(terrain) {
           const axle = c.d * 0.65
           c.grade = terrain.vehiclePose(c, axle, axle, c.w * 0.8).grade
         }
-        c.rules = trafficRules(c, p, clock, conditions.grip)
+
         c.lane.planLane?.(c, [p, ...c.near])
         c.target = safeSpeed(c, c.near, p, walkers, conditions)
       }
@@ -475,6 +499,7 @@ export function createTraffic(terrain) {
         pose = { ...c.lane.sample(s), w: c.w, d: c.d }
       const blocked =
         overlaps(pose, p, 0.12) ||
+        (p.trailer && overlaps(pose, p.trailer, 0.12)) ||
         c.near.some((b) => overlaps(pose, b, 0.11)) ||
         people.some((b) => overlaps(pose, b, 0.18))
       c.braking = blocked || v < c.v - 0.001 || v < 0.15
@@ -501,6 +526,7 @@ export function createTraffic(terrain) {
     origin = undefined
     owners.clear()
     for (const c of cars) {
+      c.flashUntil = 0
       c.idle = true
       c.x = -1000 - 30 * c.id
       c.z = -1000

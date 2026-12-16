@@ -1,3 +1,6 @@
+import { parked, dock, follow, clearance, aligned, canHook } from './artic.js'
+import { spec } from './fleet.js'
+import { newCareer, post, cite, monitor } from './career.js'
 import { foulsCrossing, gateBlocks } from './railway.js'
 import { fuelStep } from './fuel.js'
 import { restriction } from './control.js'
@@ -37,54 +40,102 @@ export function start() {
     filling: false,
   }
 }
-const items = [
-  ['Palletised goods', 6.4],
-  ['Timber packs', 8.2],
-  ['Fresh produce', 4.5],
-  ['Machine parts', 9.7],
-  ['Parcel cages', 2.8],
-  ['Ceramic tiles', 7.6],
-]
-const fullPayload = Math.max(...items.map(([, tonnes]) => tonnes))
 export class Dispatch {
   constructor(yards, report, random = Math.random) {
-    Object.assign(this, { yards, report, random, earnings: 0, count: 0, clock: 0 })
+    Object.assign(this, {
+      yards,
+      report,
+      random,
+      career: newCareer(),
+      tier: 0,
+      charged: null,
+      fineUntil: {},
+      observed: 0,
+      legalTime: 0,
+      earnings: 0,
+      count: 0,
+      clock: 0,
+    })
     this.assign(yards[0])
   }
+  // Keep the slate stable across visits until another delivery is completed.
+  destinations(from, preferred) {
+    const pool = this.yards
+      .filter((y) => y !== from)
+      .sort((a, b) => distance(from.bay, a.bay) - distance(from.bay, b.bay))
+    const size = Math.min(pool.length, [5, 3, 2, 4, 1, 3, 4, 2, 3, 5][from.i % 10])
+    const picks = []
+    const feature =
+      from.name === 'St James Freight'
+        ? 'Hinckley · Rugby Rd'
+        : from.name === 'Binley Exchange'
+          ? 'Rugby · Brownsover'
+          : null
+    const add = (y) => {
+      if (y && picks.length < size && !picks.includes(y)) picks.push(y)
+    }
+    add(preferred)
+    if (size > 1) add(pool[0])
+    add(pool.find((y) => y.name === feature))
+    if (from.name === 'St James Freight') add(pool.find((y) => y.name === 'Corporation Street Stores'))
+    const seed = from.i * 17 + this.count * 7
+    const fractions = size === 1 ? [[0, 0.4, 0.94][(from.i + this.count) % 3]] : [0.96, 0.36, 0.68, 0.15]
+    for (const q of fractions) {
+      const i = Math.floor(q * (pool.length - 1))
+      add(pool[Math.min(pool.length - 1, i + (q === 0 ? 0 : seed % 3))])
+    }
+    for (const y of pool) add(y)
+    return picks
+  }
   assign(from, preferred) {
-    // Round-robin towns so Coventry's larger yard pool never crowds out
-    // regional offers. Keep a shorter alternative available on each board.
-    const pools = new Map()
-    const take = (a) => a.splice(Math.floor(this.random() * a.length), 1)[0]
-    for (const yard of this.yards) {
-      if (yard === from) continue
-      if (!pools.has(yard.town)) pools.set(yard.town, [])
-      pools.get(yard.town).push(yard)
-    }
-    const local = pools.get(from.town) ?? []
-    pools.delete(from.town)
-    this.offer = 0
-    this.offers = []
-    const opening = from === this.yards[0]
-    const localFirst = !opening && this.random() < 0.2
-    if (localFirst && local.length) this.offers.push(take(local))
-    while (pools.size) {
-      const towns = [...pools.keys()]
-      while (towns.length) {
-        const town = take(towns),
-          pool = pools.get(town)
-        this.offers.push(take(pool))
-        if (!pool.length) pools.delete(town)
-        if (this.offers.length === 1 && local.length) {
-          const city = opening ? local.findIndex((y) => y.name === 'Corporation Street Stores') : -1
-          this.offers.push(city < 0 ? take(local) : local.splice(city, 1)[0])
-        }
-      }
-      if (local.length) this.offers.push(take(local))
-    }
-    while (local.length) this.offers.push(take(local))
-    if (preferred) this.offer = this.offers.indexOf(preferred)
+    this.offers = this.destinations(from, preferred)
+    this.offset = 0
+    this.offer = preferred ? 0 : this.offers.length - 1
     this.select(from)
+  }
+  get free() {
+    return this.stage === 'free'
+  }
+  yardAt(p) {
+    return this.yards.find((y) => y.inside(p.x, p.z))
+  }
+  board(from) {
+    const offers = from === this.from ? this.offers : this.destinations(from)
+    const offset = from === this.from ? this.offset : 0
+    const cards = offers.map((to, index) => ({ ...this.freight(from, to, index + offset), index }))
+    cards.sort((a, b) => a.metres - b.metres)
+    return { from, offers, offset, cards }
+  }
+  accept(p, board, index) {
+    if (this.loaded || this.wait || !board.offers[index] || this.failed) return false
+    if (this.free && this.yardAt(p) !== board.from) return false
+    if (p.trailer?.coupled && board.from !== this.from) return false
+    if (spec(this).artic && (!p.trailer || board.from !== this.from)) {
+      const t = parked(board.from)
+      if (overlaps(p, t) && !canHook(p, t)) return false
+      p.trailer = t
+    }
+    this.offers = board.offers
+    this.offset = board.offset
+    this.offer = index
+    this.select(board.from)
+    this.update(0, p)
+    return true
+  }
+  leave(p) {
+    if (this.loaded || this.wait || this.failed || p.trailer?.coupled) return false
+    Object.assign(this, {
+      stage: 'free',
+      target: null,
+      to: null,
+      cargo: '',
+      pay: 0,
+      weight: 0,
+      metres: 0,
+      via: [],
+      inBay: false,
+    })
+    return true
   }
   startAt(p, yard) {
     if (this.failed || !this.yards.includes(yard)) return false
@@ -107,13 +158,17 @@ export class Dispatch {
       signal: null,
       lastLight: null,
     })
+    if (spec(this).artic) {
+      p.trailer = parked(yard)
+      ;[p.x, p.z] = yard.pt(0, 12)
+    }
     this.update(0, p)
     return true
   }
   fail(p) {
     if (this.failed) return
     this.penalty = 250
-    this.earnings -= this.penalty
+    post(this, 'penalties', -this.penalty)
     this.loaded = false
     this.wait = 0
     this.failed = true
@@ -126,10 +181,10 @@ export class Dispatch {
   restart() {
     if (!this.failed) return
     this.failed = false
-    this.assign(this.to)
+    this.assign(this.to ?? this.from)
   }
   next(town) {
-    if (this.failed || this.loaded || this.wait) return
+    if (this.failed || this.loaded || this.wait || this.free) return
     // Featured runs use ordinary depots and the same route planner.
     // The driver travels to the collection yard, with no teleport.
     if (town === 'M6' || town === 'M69') {
@@ -150,19 +205,26 @@ export class Dispatch {
     }
     this.select(this.from)
   }
-  select(from) {
-    const to = this.offers[this.offer]
-    const [cargo, weight] = items[(this.count + this.offer) % items.length]
+  freight(from, to, slot) {
+    const items = spec(this).loads
+    const [cargo, weight] = items[(this.count + slot) % items.length]
     const planned = route(from.x, from.z, to, undefined, undefined, false)
-    this.via = planned.motorways
     const metres = planned.dist + 22
-    Object.assign(this, {
-      from,
+    return {
       to,
-      metres,
       cargo,
       weight,
-      pay: Math.round(70 + metres * 0.19 + weight * 7),
+      metres,
+      via: planned.motorways,
+      line: planned.line,
+      pay: Math.round((70 + metres * 0.19 + weight * 7) * (1 + this.tier * 0.45)),
+    }
+  }
+  select(from) {
+    const { line, ...freight } = this.freight(from, this.offers[this.offer], this.offer + this.offset)
+    Object.assign(this, {
+      from,
+      ...freight,
       loaded: false,
       wait: 0,
       damage: 0,
@@ -182,8 +244,12 @@ export class Dispatch {
   update(dt, p) {
     if (this.failed) return
     this.clock += dt
+    if (this.free) return
     const [u, v] = this.target.local(p.x, p.z)
-    this.inBay = Math.abs(u) < 9.1 && Math.abs(v - 22) < 4.6
+    this.inBay = p.trailer
+      ? dock(p.trailer, this.target).ready &&
+        (this.loaded ? !p.trailer.coupled && canHook(p, p.trailer) : p.trailer.coupled)
+      : Math.abs(u) < 9.1 && Math.abs(v - 22) < 4.6
     if (!this.wait) return
     this.wait = Math.max(0, this.wait - dt)
     if (this.wait) return
@@ -196,10 +262,11 @@ export class Dispatch {
     } else {
       const amount = Math.round(this.pay * (1 - this.damage / 100))
       this.count++
-      this.earnings += amount
+      post(this, 'income', amount)
       const last = this.to
       this.assign(last)
-      this.report('paid', 'Delivered  +£' + amount + '   •   New load ready here')
+      this.leave(p)
+      this.report('paid', 'Delivered  +£' + amount)
     }
     this.inBay = false
   }
@@ -222,8 +289,18 @@ export function resetTruck(p, traffic, world) {
     )
     if (foulsCrossing({ x, z }, 5)) continue
     const lift = liftAt(r, slot)
-    if (traffic.some((b) => overlaps({ x, z, a, lift }, b, 0.65))) continue
-    if (world?.obstaclesAt(x, z).some((b) => collide({ x, z, a, lift }, b))) continue
+    if (p.trailer?.coupled) {
+      const trailer = aligned({ x, z, a: a + (rev ? Math.PI : 0), lift })
+      if (
+        traffic.some((b) => overlaps(trailer, b, 0.65)) ||
+        world?.obstaclesAt(trailer.x, trailer.z).some((b) => collide(trailer, b)) ||
+        foulsCrossing(trailer, 7)
+      )
+        continue
+    }
+    if (traffic.some((b) => overlaps({ x, z, a, lift, d: p.d }, b, 0.65))) continue
+    if (world?.obstaclesAt(x, z).some((b) => collide({ x, z, a, lift, d: p.d }, b))) continue
+    if (p.trailer?.coupled) p.trailer = aligned({ x, z, a: a + (rev ? Math.PI : 0), lift })
     Object.assign(p, {
       x,
       z,
@@ -248,12 +325,15 @@ export function collide(p, b) {
   if (Math.abs((p.lift ?? 0) - (b.lift ?? 0)) > 3.8) return false
   const dx = p.x - b.x,
     dz = p.z - b.z
-  if (dx * dx + dz * dz > (b.r + 4.22) ** 2) return false
+  if (dx * dx + dz * dz > (b.r + (p.d ?? 4.1) + 0.12) ** 2) return false
   const s = Math.sin(p.a),
     c = Math.cos(p.a)
-  for (const l of [-2.91, -1.46, 0, 1.46, 2.91]) {
-    const x = dx + l * s,
-      z = dz - l * c
+  for (const l of p.d > 5.5
+    ? [-2.91, -2.18, -1.455, -0.728, 0, 0.728, 1.455, 2.18, 2.91]
+    : [-2.91, -1.46, 0, 1.46, 2.91]) {
+    const arm = (l * ((p.d ?? 4.1) - 1.19)) / 2.91,
+      x = dx + arm * s,
+      z = dz - arm * c
     const u = Math.max(0, Math.abs(x * b.c - z * b.s) - b.w),
       v = Math.max(0, Math.abs(x * b.s + z * b.c) - b.d)
     if (u * u + v * v < 1.27) return true
@@ -262,17 +342,19 @@ export function collide(p, b) {
 }
 // Blend the existing dry response with the forces available on saturated tarmac.
 // Curvature is in 1/m. All three acceleration limits are in m/s².
-function tyreResponse(speed, steer, weight, wet, braking, throttle) {
-  const curve = Math.tan(steer * (0.72 / (1 + speed ** 2 * 0.0075))) / 5.24
+function tyreResponse(speed, steer, weight, wet, braking, throttle, model) {
+  const curve =
+    Math.tan(steer * (0.72 / (1 + speed ** 2 * 0.0075))) /
+    (model.artic ? 3.55 : 5.24 + model.extension * 0.6)
   const brakes = 8 / (1 + weight * 0.022)
-  // Net wheel power in W, with an 8.3 t tare and a low-speed torque limit.
-  const mass = 8300 + 1000 * weight
+  // Net wheel power in W, with chassis-specific tare and a low-speed torque limit.
+  const mass = 1000 * (model.tare + weight)
   const engine = Math.min(
-    (2.68 - speed * 0.085) / (1 + weight * 0.051),
-    180000 / (mass * Math.max(1, speed)),
+    ((2.68 - speed * 0.085) * Math.sqrt(((model.kw / 180) * 8.3) / model.tare)) / (1 + weight * 0.051),
+    (model.kw * 1000) / (mass * Math.max(1, speed)),
   )
 
-  const load = clamp(weight / fullPayload, 0, 1)
+  const load = clamp(weight / model.capacity, 0, 1)
   const maxGrip = brakes * (1 - wet * (0.38 + 0.12 * load))
   const corner = speed * speed * Math.abs(curve)
   // Reserve some lateral force under hard braking. The remaining grip determines
@@ -337,25 +419,20 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     else if (road.r.merge && road.r.len - road.s < 180)
       p.motorWarning = 'Joining motorway • Give way to traffic'
   }
+  let red
   p.signal = null
   for (const c of road.r.controls)
     if (c.rev === rev && c.kind === 'signal' && !off) {
-      const gap = (c.s - road.s) * (rev ? -1 : 1) - 4.08
+      const gap = (c.s - road.s) * (rev ? -1 : 1) - ((p.d ?? 4.1) - 0.02)
       if (gap < -1 || gap > 55) continue
       const light = signalState(c, ai.time?.() ?? job.clock ?? 0)
       p.signal = { light, gap }
-      if (
-        p.v > 0 &&
-        gap >= 0 &&
-        gap < p.v * dt &&
-        ['red', 'ready'].includes(light) &&
-        p.lastLight !== c
-      ) {
-        p.lastLight = c
-        report('bump', 'Red light • Stop behind the line')
+      if (p.v > 0 && gap >= 0 && ['red', 'ready'].includes(light) && p.lastLight !== c) {
+        red = { gap, c }
       } else if (gap > 8 && p.lastLight === c) p.lastLight = null
       break
     }
+  monitor(dt, p, job, world, ai, weather, off)
   // Keyboard input turns the steering wheel at a finite rate. Initial
   // take-up gives small corrections, then sustained input winds on lock.
   const rate = steering ? 1.04 / (1 + 0.038 * speed) : 1.45
@@ -363,7 +440,9 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   p.steer = steering ? clamp(p.steer + p.steerRate * dt, -1, 1) : toward(p.steer, 0, rate * dt)
 
   const brake = keys.has(' ') || p.park || job.wait > 0
-  const weight = job.loaded ? job.weight : 0
+  const towing = p.trailer?.coupled
+  const model = p.trailer && !towing ? { ...spec(job), tare: 8.8 } : spec(job)
+  const weight = job.loaded && (!p.trailer || towing) ? job.weight : 0
   const slowing = (forward && p.v < -0.05) || (back && p.v > 0.05)
   if (!back || p.v > 0.05) p.rev = 0
   else p.rev += dt
@@ -376,10 +455,11 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     weather?.wet ?? 0,
     brake ? 1 : slowing ? 0.7 : 0,
     gas && (!p.cruise || p.v < p.cruise),
+    model,
   )
   p.gripLimited = tyres.limited
   p.sideLoad += (tyres.lateral - p.sideLoad) * (1 - Math.exp(-dt * 4.8))
-  p.unstable = speed > 7 && tyres.demand > 4.8 - weight * 0.12
+  p.unstable = speed > 7 && tyres.demand > 4.8 - (weight / model.capacity) * 1.164
   p.strain = Math.max(0, (p.strain ?? 0) + dt * (p.unstable ? 1 : -2))
   if (p.strain > 0.72) {
     p.strain = 0
@@ -393,6 +473,10 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   const pose = world.terrain?.vehiclePose?.(p) ?? world.terrain?.pose(p.x, p.z, p.a)
   p.grade = pose?.grade ?? 0
   p.elevation = pose?.y ?? 0
+  if (towing && world.terrain?.vehiclePose) {
+    const rear = world.terrain.vehiclePose(p.trailer, 5.35, 3.55)
+    p.grade += (rear.grade - p.grade) * (1 - 8.8 / (model.tare + weight))
+  }
   const pitch = Math.atan(p.grade)
   // Resolve gravity along the road. Mass cancels for gravity, but not
   // for the power-limited driveline, engine drag or service brakes.
@@ -417,10 +501,14 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     const drag = p.cruise ? clamp(-cruiseRequest, 0, 0.55 / (1 + weight * 0.08)) : 0
     p.v = clamp(was + dt * (gravity + demand - drag), -4.5, 56 * mph)
   } else if (was !== 0) {
-    const drag = 0.12 + ((0.21 + speed * 0.024) * 8300) / (8300 + weight * 1000)
+    const drag = 0.12 + ((0.21 + speed * 0.024) * 8300) / (model.tare * 1000 + weight * 1000)
     const coast = toward(was + gravity * dt, 0, dt * drag)
     // Automatic hill hold once stopped, including the reverse selection delay.
     p.v = was * coast > 0 ? coast : 0
+  }
+  if (p.trailer && keys.has('shift') && speed < 5) {
+    const limit = Math.max(1, speed - 3 * dt)
+    p.v = clamp(p.v, -limit, limit)
   }
   if (speed > 3) p.v = toward(p.v, 0, tyres.scrub * dt)
   if (off && Math.abs(p.v) > 4) p.v = toward(p.v, 0, dt * 5)
@@ -430,26 +518,47 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     run = p.v * Math.cos(pitch) * dt,
     da = run * tyres.curve
   // Integrate about the rear axle to preserve the front overhang on tight turns.
-  p.x += Math.sin(p.a) * run + 2.5 * (Math.sin(p.a + da) - Math.sin(p.a))
-  p.z -= Math.cos(p.a) * run + 2.5 * (Math.cos(p.a + da) - Math.cos(p.a))
+  const pivot = model.artic ? 1.25 : 2.5
+  p.x += Math.sin(p.a) * run + pivot * (Math.sin(p.a + da) - Math.sin(p.a))
+  p.z -= Math.cos(p.a) * run + pivot * (Math.cos(p.a + da) - Math.cos(p.a))
   p.a = wrap(p.a + da)
   if (Math.abs(p.v) > 0.001) {
     const next = matchRoad(p.x, p.z, p.a, p.lift ?? 0)
-    const hit =
-      gateBlocks(p.x, p.z, old[0], old[1]) ||
+    const t = towing ? follow(p, p.trailer, dt) : null
+    const jackknife = t && Math.abs(wrap(t.a - p.a)) > 1.35
+    const strikes = (b) => overlaps(p, b) || (t && overlaps(t, b))
+    let parkedHit = false
+    if (p.trailer && !towing && overlaps(p, p.trailer)) {
+      const { gap, side, bend } = clearance(p, p.trailer)
+      // The low chassis may slide beneath the nose, but the cab cannot.
+      parkedHit = gap < -0.55 || Math.abs(side) > 0.65 || Math.abs(bend) > 0.36
+    }
+    const gate =
+      gateBlocks(p.x, p.z, old[0], old[1]) || (t && gateBlocks(t.x, t.z, p.trailer.x, p.trailer.z))
+    const obstruction =
+      gate ||
+      jackknife ||
+      parkedHit ||
+      (t &&
+        ((world.obstaclesAt?.(t.x, t.z) ?? world.solids).some((b) => collide(t, b)) ||
+          (!t.lift && world.submerged?.(t.x, t.z) && matchRoad(t.x, t.z, t.a, t.lift).outside))) ||
       ((p.lift ?? 0) > 0.35 && (next.outside || next.d > next.r.w + 0.58)) ||
       (next.d > next.r.w + 2.6 &&
         !job.yards.some((y) => y.inside(p.x, p.z, 4)) &&
         world.submerged?.(p.x, p.z)) ||
-      (world.obstaclesAt?.(p.x, p.z) ?? world.solids).some((b) => collide(p, b)) ||
-      ai.cars.some((c) => overlaps(p, c))
-    if (!hit && ai.people?.some((b) => overlaps(p, b))) {
+      (world.obstaclesAt?.(p.x, p.z) ?? world.solids).some((b) => collide(p, b))
+    const hit = obstruction || ai.cars.some(strikes)
+    if (!hit && ai.people?.some(strikes)) {
+      if (t) p.trailer = t
       job.fail(p)
       return
     }
     if (hit || p.x < 0 || p.x > width || p.z < 0 || p.z > height) {
       ;[p.x, p.z, p.a] = old
-      if (speed > 1.4) {
+      if (speed > 0.5 && (gate || (!obstruction && hit)))
+        cite(gate ? 'crossing' : 'collision', p, job, world, ai, weather)
+      if (jackknife && speed > 0.3) report('air', 'Jackknife limit • Pull forward')
+      else if (speed > 1.4) {
         const loss = Math.min(12, Math.ceil(speed * 0.8))
         if (job.loaded) job.damage = Math.min(75, job.damage + loss)
         report(
@@ -459,11 +568,17 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
       }
       p.v = p.cruise = p.acc = 0
       p.gripLimited = false
-    }
+    } else if (t) p.trailer = t
   }
+  if (red && red.gap < p.v * Math.cos(pitch) * dt) {
+    p.lastLight = red.c
+    report('bump', 'Red light • Stop behind the line')
+    cite('light', p, job, world, ai, weather)
+  }
+  if (towing && !p.v) p.trailer.v = 0
   p.metres += Math.abs(p.v) * dt
   fuelStep(p, job, dt, report)
-  const climb = clamp((-gravity * weight) / fullPayload, 0, 1) * p.engineLoad
+  const climb = clamp((-gravity * weight) / model.capacity, 0, 1) * p.engineLoad
   // Hold a lower gear under load. Hysteresis prevents hunting at a crest.
   p.lowRange = p.v > 6 && climb > (p.lowRange ? 0.38 : 0.68)
   p.gear = p.v < -0.05 ? -1 : 1 + [2.9, 5.2, 8.1, 11.5, 15, 19].filter((x) => p.v > x).length

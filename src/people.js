@@ -105,7 +105,7 @@ export function makeWalkers(
             f < (c.d ?? 4) + 2 + Math.max(0, c.v) * 1.65
           )
         }
-        if (close(p) || cars.some(close)) {
+        if (close(p) || (p.trailer && close(p.trailer)) || cars.some(close)) {
           b.v = 0
           continue
         }
@@ -120,7 +120,11 @@ export function makeWalkers(
         d: b.d,
         a: b.crossing ? a - (b.side * Math.PI) / 2 : a + (b.dir === 1 ? 0 : Math.PI),
       }
-      if (overlaps(pose, p, 0.12) || cars.some((c) => overlaps(pose, c, 0.11))) {
+      if (
+        overlaps(pose, p, 0.12) ||
+        (p.trailer && overlaps(pose, p.trailer, 0.12)) ||
+        cars.some((c) => overlaps(pose, c, 0.11))
+      ) {
         b.v = 0
         continue
       }

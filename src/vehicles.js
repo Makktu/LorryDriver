@@ -1,3 +1,5 @@
+import { fleet } from './fleet.js'
+import { busModels } from './buses.js'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
@@ -91,12 +93,13 @@ function builders(group) {
     wheel: (x, y, z, r, w, c) => part(cyl, c, x, y, z, r, w, r, Math.PI / 2),
   }
 }
-export function truck() {
+export function truck(model = fleet[0]) {
+  const extra = model.extension
   const root = new T.Group(),
     body = new T.Group()
   root.add(body)
   const { box, soft, wheel } = builders(body),
-    blue = 0x1052bd,
+    blue = model.colour,
     dark = 0x182029,
     black = 0x111519,
     chrome = 0xc0c9d1,
@@ -106,8 +109,9 @@ export function truck() {
     indicators = [],
     tyres = [],
     beams = []
-  contact(root, 4.8, 12)
-  box(0, 0.71, 0, 1.7, 0.38, 7.45, dark)
+  contact(root, 4.8, 12 + extra)
+  body.position.z = -extra / 2
+  box(0, 0.71, extra / 2, 1.7, 0.38, 7.45 + extra, dark)
   soft(0, 1.26, -2.96, 2.43, 1.74, 2.03, blue, 0.16)
   soft(0, 2.37, -2.89, 2.34, 1.42, 1.88, glass, 0.16)
   soft(0, 3.05, -2.86, 2.46, 0.32, 2.07, blue, 0.15)
@@ -117,46 +121,59 @@ export function truck() {
   box(0, 1.12, -4, 1.68, 0.99, 0.05, black)
   for (let i = 0; i < 6; i++) box(0, 0.76 + i * 0.15, -4.04, 1.59, 0.053, 0.052, 0x4c5a69)
   box(0, 0.41, -3.94, 2.43, 0.29, 0.18, dark)
-  box(0, 2.53, 1.09, 2.5, 2.71, 5.79, 0xe6e9e7)
-  box(0, 1.12, 1.09, 2.55, 0.19, 5.96, chrome)
-  box(0, 3.91, 1.09, 2.55, 0.087, 5.96, 0xe9ecec)
-  box(0, 3.945, 1.1, 2.38, 0.031, 5.66, 0xc7cdd1)
-  for (let i = 0; i < 13; i++) box(0, 3.966, -1.52 + i * 0.43, 2.33, 0.013, 0.028, 0xa6adb5)
-  for (const k of [-1, 1]) {
-    box(k * 1.19, 3.99, 4.042, 0.125, 0.061, 0.04, 0xfb5525)
-    box(k * 1.046, 0.604, 3.404, 0.446, 0.093, 0.065, chrome)
-    for (let j = 0; j < 4; j++) box(k * 1.21, 1.94 + j * 0.38, 4.061, 0.038, 0.039, 0.028, 0x4a5159)
+  if (model.artic) {
+    box(0, 1.01, 0.15, 1.55, 0.2, 1.22, black)
+    box(0, 1.5, -1.85, 1.85, 0.65, 0.14, chrome)
+    for (const k of [-1, 1]) box(k * 0.88, 0.8, 1.85, 0.48, 0.22, 0.12, brake)
+  } else {
+    box(0, 2.53, 1.09 + extra / 2, 2.5, 2.71, 5.79 + extra, 0xe6e9e7)
+    box(0, 1.12, 1.09 + extra / 2, 2.55, 0.19, 5.96 + extra, chrome)
+    box(0, 3.91, 1.09 + extra / 2, 2.55, 0.087, 5.96 + extra, 0xe9ecec)
+    box(0, 3.945, 1.1 + extra / 2, 2.38, 0.031, 5.66 + extra, 0xc7cdd1)
+    for (let i = 0; i < 13 + Math.round(extra / 0.43); i++)
+      box(0, 3.966, -1.52 + i * 0.43, 2.33, 0.013, 0.028, 0xa6adb5)
+    for (const k of [-1, 1]) {
+      box(k * 1.19, 3.99, 4.042 + extra, 0.125, 0.061, 0.04, 0xfb5525)
+      box(k * 1.046, 0.604, 3.404, 0.446, 0.093, 0.065, chrome)
+      for (let j = 0; j < 4; j++)
+        box(k * 1.21, 1.94 + j * 0.38, 4.061 + extra, 0.038, 0.039, 0.028, 0x4a5159)
+    }
+    panel(body, livery(true), 0, 2.55, 4.003 + extra, 2.44, 2.56)
+
+    box(0, 0.78, 3.94 + extra, 2.46, 0.39, 0.21, dark)
+    box(0, 0.39, 3.99 + extra, 2.49, 0.17, 0.18, chrome)
+    box(0, 0.8, 4.06 + extra, 0.7, 0.188, 0.05, black)
+    panel(body, plate('CV26 WST'), 0, 0.8, 4.09 + extra, 0.637, 0.145)
+    box(0, 2.55, 4.017 + extra, 0.023, 2.59, 0.025, 0x535b64)
   }
-  panel(body, livery(true), 0, 2.55, 4.003, 2.44, 2.56)
-  const side = livery(false)
-  box(0, 0.78, 3.94, 2.46, 0.39, 0.21, dark)
-  box(0, 0.39, 3.99, 2.49, 0.17, 0.18, chrome)
-  box(0, 0.8, 4.06, 0.7, 0.188, 0.05, black)
-  panel(body, plate('CV26 WST'), 0, 0.8, 4.09, 0.637, 0.145)
-  box(0, 2.55, 4.017, 0.023, 2.59, 0.025, 0x535b64)
+  const side = model.artic ? null : livery(false)
   for (const s of [-1, 1]) {
-    panel(body, side, 1.256 * s, 2.55, 1.09, 5.75, 2.635, (s * Math.PI) / 2)
-    for (const z of [-1.77, 3.974]) {
-      box(s * 1.238, 2.52, z, 0.062, 2.69, 0.093, chrome)
-      box(s * 1.23, 3.75, z + 0.041, 0.069, 0.095, 0.024, 0xe6452d)
+    if (!model.artic) {
+      panel(body, side, 1.256 * s, 2.55, 1.09 + extra / 2, 5.75 + extra, 2.635, (s * Math.PI) / 2)
+      for (const z of [-1.77, 3.974 + extra]) {
+        box(s * 1.238, 2.52, z, 0.062, 2.69, 0.093, chrome)
+        box(s * 1.23, 3.75, z + 0.041, 0.069, 0.095, 0.024, 0xe6452d)
+      }
+      for (const u of [0.19, 0.87]) {
+        box(s * u, 2.54, 4.04 + extra, 0.033, 2.51, 0.04, chrome)
+        for (const h of [1.37, 1.69, 3.7]) box(s * u, h, 4.059 + extra, 0.087, 0.084, 0.04, 0x535b65)
+        box(s * (u - 0.07), 1.62, 4.078 + extra, 0.2, 0.04, 0.055, chrome)
+      }
+      for (const h of [1.46, 2.48, 3.57]) box(s * 1.13, h, 4.052 + extra, 0.21, 0.075, 0.084, chrome)
+      for (const y of [1.28, 3.82]) box(s * 0.62, y, 4.026 + extra, 1.19, 0.05, 0.02, 0xf15037)
+      box(s * 1.194, 2.54, 4.032 + extra, 0.043, 2.54, 0.02, 0xf15037)
     }
-    for (const u of [0.19, 0.87]) {
-      box(s * u, 2.54, 4.04, 0.033, 2.51, 0.04, chrome)
-      for (const h of [1.37, 1.69, 3.7]) box(s * u, h, 4.059, 0.087, 0.084, 0.04, 0x535b65)
-      box(s * (u - 0.07), 1.62, 4.078, 0.2, 0.04, 0.055, chrome)
-    }
-    for (const h of [1.46, 2.48, 3.57]) box(s * 1.13, h, 4.052, 0.21, 0.075, 0.084, chrome)
-    for (const y of [1.28, 3.82]) box(s * 0.62, y, 4.026, 1.19, 0.05, 0.02, 0xf15037)
-    box(s * 1.194, 2.54, 4.032, 0.043, 2.54, 0.02, 0xf15037)
     const amber = new T.MeshBasicMaterial({ color: 0xf38516 })
     indicators.push(amber)
-    box(s * 0.9, 0.79, 4.062, 0.59, 0.228, 0.06, black)
-    box(s * 0.864, 0.79, 4.099, 0.22, 0.17, 0.052, brake)
-    box(s * 1.077, 0.79, 4.099, 0.15, 0.17, 0.052, amber)
-    box(s * 0.69, 0.79, 4.099, 0.095, 0.17, 0.051, 0xf6eddf)
-    box(s * 0.83, 0.39, 4.091, 0.48, 0.087, 0.03, 0xe63d30)
-    box(s * 0.75, 0.49, 3.97, 0.089, 0.57, 0.091, dark)
-    box(s * 1.018, 0.41, 3.19, 0.46, 0.52, 0.062, black)
+    if (!model.artic) {
+      box(s * 0.9, 0.79, 4.062 + extra, 0.59, 0.228, 0.06, black)
+      box(s * 0.864, 0.79, 4.099 + extra, 0.22, 0.17, 0.052, brake)
+      box(s * 1.077, 0.79, 4.099 + extra, 0.15, 0.17, 0.052, amber)
+      box(s * 0.69, 0.79, 4.099 + extra, 0.095, 0.17, 0.051, 0xf6eddf)
+      box(s * 0.83, 0.39, 4.091 + extra, 0.48, 0.087, 0.03, 0xe63d30)
+      box(s * 0.75, 0.49, 3.97 + extra, 0.089, 0.57, 0.091, dark)
+    } else box(s * 0.63, 0.8, 1.85, 0.16, 0.22, 0.12, amber)
+    box(s * 1.018, 0.41, model.axles.at(-1) + 0.71, 0.46, 0.52, 0.062, black)
     box(s * 1.18, 2.48, -2.22, 0.132, 1.05, 0.52, blue)
     box(s * 1.125, 2.48, -3.72, 0.145, 1.05, 0.14, blue)
     box(s * 1.214, 1.74, -2.45, 0.12, 0.062, 0.27, black)
@@ -166,11 +183,15 @@ export function truck() {
     box(s * 1.49, 2.33, -3.39, 0.198, 0.56, 0.04, 0x8298aa)
     box(s * 1.019, 0.83, -3.98, 0.29, 0.27, 0.081, lamps)
     box(s * 1.019, 1.02, -3.986, 0.29, 0.062, 0.081, amber)
-    box(s * 1.019, 0.7, -0.63, 0.42, 0.62, 1.88, 0x727f88)
-    box(s * 1.183, 0.67, -0.06, 0.13, 0.084, 3.37, chrome)
-    box(s * 1.183, 0.46, -0.06, 0.13, 0.084, 3.37, chrome)
-    for (let i = 0; i < 6; i++) box(s * 1.285, 1.12, i * 1.035 - 1.55, 0.035, 0.085, 0.165, 0xff971d)
-    for (const z of [-2.78, 2.48]) {
+    const start = model.axles.length === 4 ? -0.88 : -2.78,
+      end = model.axles.length === 2 ? 2.48 : model.axles.at(-2),
+      gap = end - start - 1.45
+    box(s * 1.019, 0.7, (start + end) / 2, 0.42, 0.62, Math.min(1.88, gap), 0x727f88)
+    box(s * 1.183, 0.67, (start + end) / 2, 0.13, 0.084, gap, chrome)
+    box(s * 1.183, 0.46, (start + end) / 2, 0.13, 0.084, gap, chrome)
+    for (let i = 0; i < 6; i++)
+      box(s * 1.285, 1.12, i * (1.035 + extra / 5) - 1.55, 0.035, 0.085, 0.165, 0xff971d)
+    for (const z of model.axles) {
       wheel(s * 1.032, 0.538, z, 0.537, 0.408, black)
       wheel(s * 1.235, 0.538, z, 0.424, 0.022, 0x23272b)
       wheel(s * 1.248, 0.538, z, 0.324, 0.023, chrome)
@@ -187,7 +208,7 @@ export function truck() {
       }
     }
     const light = new T.SpotLight(0xfff2d6, 0, 56, 0.37, 0.79, 1.3)
-    light.position.set(s, 1, -4.05)
+    light.position.set(s, 1, -4.05 - extra / 2)
     light.target.position.set(s * 2.3, 0.05, -23)
     root.add(light, light.target)
     beams.push(light)
@@ -229,13 +250,64 @@ export function truck() {
     },
   }
 }
-function car(col, estate) {
+function markPatrol(c, root) {
+  const { box } = builders(root)
+  const sign = texture(
+    canvas(384, 80, (g, w, h) => {
+      g.fillStyle = '#103884'
+      g.fillRect(0, 0, w, h)
+      g.fillStyle = '#fff'
+      g.font = 'bold 76px Arial'
+      g.textAlign = 'center'
+      g.fillText('POLICE', w / 2, 67)
+    }),
+  )
+  const rear = texture(
+    canvas(384, 96, (g, w, h) => {
+      g.fillStyle = '#efff20'
+      g.fillRect(0, 0, w, h)
+      g.strokeStyle = '#ff3015'
+      g.lineWidth = 26
+      for (let y = -96; y < 120; y += 54) {
+        g.beginPath()
+        g.moveTo(0, y + 98)
+        g.lineTo(w / 2, y)
+        g.lineTo(w, y + 98)
+        g.stroke()
+      }
+    }),
+  )
+  panel(root, rear, 0, 0.68, 2.119, 1.64, 0.4)
+  panel(root, sign, 0, 1.22, 1.456, 0.89, 0.185)
+  panel(root, sign, 0, 0.85, -2.16, 0.7, 0.146, Math.PI)
+  box(0, 1.59, 0, 1.21, 0.065, 0.25, 0x1a2230)
+  c.blues = [-1, 1].map((k) => {
+    panel(root, sign, k * 0.955, 0.813, 0, 1.14, 0.24, (k * Math.PI) / 2)
+    return box(k * 0.32, 1.668, 0, 0.61, 0.104, 0.24, new T.MeshBasicMaterial({ color: 0x1046b6 }))
+      .material
+  })
+}
+function car(col, estate, police) {
   const g = new T.Group(),
     { box, soft, wheel } = builders(g)
   soft(0, 0.71, 0, 1.85, 0.79, 4.22, col, 0.21)
   soft(0, 1.21, estate ? 0.35 : 0.13, 1.64, estate ? 0.81 : 0.65, estate ? 3.04 : 2.64, 0x263c4f, 0.24)
   soft(0, estate ? 1.59 : 1.505, estate ? 0.36 : 0.16, 1.56, 0.13, estate ? 2.91 : 2.31, col, 0.06)
   for (const k of [-1, 1]) {
+    if (police)
+      for (let i = 0; i < 8; i++)
+        for (let j = 0; j < 2; j++) {
+          if (!j && (i === 1 || i === 6)) continue
+          box(
+            k * 0.928,
+            0.595 + j * 0.244,
+            (i - 3.5) * 0.46,
+            0.022,
+            0.242,
+            0.458,
+            (i + j) % 2 ? 0xeaff1b : 0x105bc3,
+          )
+        }
     if (estate) {
       box(k * 0.6, 1.69, 0.45, 0.05, 0.06, 2.28, 0x35424a)
       box(k * 0.81, 1.29, 1.12, 0.05, 0.5, 0.1, col)
@@ -301,30 +373,14 @@ function commercial(type, col) {
   const g = new T.Group(),
     { box, soft, wheel } = builders(g)
   const [w, l] = sizes[type],
-    bus = type === 'bus',
     van = type === 'van'
   const dark = 0x1c222a,
     glass = 0x233748,
     metal = 0xb3bdc8
-  const R = bus ? 0.49 : van ? 0.36 : 0.5,
-    axle = bus ? 3.07 : van ? 1.8 : 2.56
+  const R = van ? 0.36 : 0.5,
+    axle = van ? 1.8 : 2.56
   box(0, 0.58, 0, w * 1.82, 0.46, l * 1.97, dark)
-  if (bus) {
-    soft(0, 1.94, 0, w * 1.91, 3.06, 10.35, col, 0.17)
-    soft(0, 2.25, 0, w * 1.94, 1.89, 10.42, glass, 0.14)
-    box(0, 3, -5.22, 2.28, 0.41, 0.035, 0x11191b)
-    box(0, 1.16, -5.222, 2.28, 0.27, 0.096, dark)
-    box(0, 2.1, -5.213, 0.044, 1.42, 0.05, dark)
-    box(0, 1.15, -5.281, 2.06, 0.042, 0.023, metal)
-    for (const k of [-1, 1]) {
-      box(k * 0.54, 1.62, -5.221, 0.036, 0.69, 0.026, dark).rotation.z = k * 0.72
-      box(k * 0.427, 1.87, -5.233, 0.029, 0.68, 0.029, dark).rotation.z = k * 0.12
-      box(k * 1.21, 2.55, -5.28, 0.43, 0.044, 0.067, dark)
-      soft(k * 1.43, 2.4, -5.25, 0.16, 0.41, 0.135, dark)
-    }
-    soft(0, 3.53, 1.2, 1.8, 0.26, 4.1, 0xe5e8e9)
-    for (let i = 0; i < 7; i++) box(0, 1.66 + i * 0.062, 5.244, 1.89, 0.031, 0.02, dark)
-  } else if (van) {
+  if (van) {
     soft(0, 1.43, 0.43, 2, 2.17, 4.56, col, 0.15)
     soft(0, 0.88, -2.15, 1.97, 0.99, 1.12, col, 0.15)
     soft(0, 1.69, -1.71, 1.99, 1.01, 1.43, glass, 0.1).rotation.x = -0.28
@@ -342,15 +398,7 @@ function commercial(type, col) {
   }
   for (const s of [-1, 1]) {
     const x = s * w
-    if (bus) {
-      for (let j = 0; j < 8; j++) box(x * 0.974, 2.26, -4.83 + j * 1.39, 0.04, 1.91, 0.115, dark)
-      box(x * 0.98, 2.79, 0, 0.034, 0.05, 10.2, dark)
-      box(x * 0.97, 1.19, 0, 0.05, 0.14, 10.25, 0xffc438)
-      if (s < 0) {
-        box(-1.24, 1.66, -4.04, 0.06, 2.62, 1.31, dark)
-        for (const z of [-4.37, -3.71]) box(-1.277, 1.8, z, 0.04, 2.22, 0.53, glass)
-      }
-    } else if (van) {
+    if (van) {
       box(s * 1.01, 1.02, 0, 0.047, 0.092, 4.99, dark)
       box(s * 1.01, 1.21, -1, 0.04, 0.056, 0.26, dark)
       box(s * 1.008, 1.58, 0.68, 0.025, 0.075, 3.26, 0x3295b0)
@@ -405,60 +453,66 @@ export function traffic(scene, terrain) {
   const sim = createTraffic(terrain),
     palette = [0x164d81, 0xafaead, 0x1b696b, 0xe6e5dc, 0xc14132, 0x455569, 0x8d2137],
     models = new Map()
-  const destination = texture(
-    canvas(512, 96, (g) => {
-      g.fillStyle = '#121619'
-      g.fillRect(0, 0, 512, 96)
-      g.fillStyle = '#ffb53a'
-      g.font = 'bold 63px Arial'
-      g.fillText('21   City Centre', 22, 70)
-    }),
-  )
+  const bus = busModels(builders, finish)
+  const lens = new T.SphereGeometry(1, 10, 6)
   for (const c of sim.cars) {
     const { id, type, w, d } = c,
       small = type === 'bike'
-    const col =
-      type === 'bus'
-        ? [0x9e1530, 0x1a57ac][id % 2]
-        : type === 'van'
-          ? 0xeee9dd
-          : palette[id % palette.length]
-    const key = type + col
-    if (!models.has(key))
-      models.set(
-        key,
-        small
-          ? motorcycle(col)
-          : ['car', 'estate'].includes(type)
-            ? car(col, type === 'estate')
-            : commercial(type, col),
-      )
     const root = (c.mesh = new T.Group())
-    const model = models.get(key).clone()
-    root.add(model)
     if (type === 'bus') {
-      const board = panel(root, destination, 0, 3, -5.25, 2.16, 0.376, Math.PI)
-      board.material = new T.MeshBasicMaterial({ map: destination })
+      c.updateBus = bus(root)
+    } else {
+      const col = c.police ? 0xfafafa : type === 'van' ? 0xeee9dd : palette[id % palette.length]
+      const key = type + col
+      if (!models.has(key))
+        models.set(
+          key,
+          small
+            ? motorcycle(col)
+            : ['car', 'estate'].includes(type)
+              ? car(col, type === 'estate', c.police)
+              : commercial(type, col),
+        )
+      const model = models.get(key).clone()
+      root.add(model)
+      if (c.police) markPatrol(c, root)
+      if (type === 'estate') model.scale.z = 1.105
     }
-    if (type === 'estate') model.scale.z = 1.105
     c.lamps = [0, 1, 2, 3].map(() => new T.MeshBasicMaterial())
     for (const k of [-1, 1]) {
       if (!small || k === 1) {
-        const lamp = new T.Mesh(cube, c.lamps[3])
-        lamp.position.set(small ? 0 : k * w * 0.697, small ? 0.91 : 0.85, -d - 0.032)
-        lamp.scale.set(small ? 0.23 : 0.32, 0.157, 0.061)
-        root.add(lamp)
+        if (type === 'bus') {
+          for (const [x, y, r] of [
+            [0.749, 0.688, 0.051],
+            [0.924, 0.758, 0.059],
+          ]) {
+            const lamp = new T.Mesh(lens, c.lamps[3])
+            lamp.position.set(k * x, y, -5.258)
+            lamp.scale.set(r, r, 0.019)
+            root.add(lamp)
+          }
+        } else {
+          const lamp = new T.Mesh(cube, c.lamps[3])
+          lamp.position.set(small ? 0 : k * w * 0.697, small ? 0.91 : 0.85, -d - 0.032)
+          lamp.scale.set(small ? 0.23 : 0.32, 0.157, 0.061)
+          root.add(lamp)
+        }
       }
       const turn = c.lamps[k < 0 ? 0 : 1]
       for (const end of [-1, 1]) {
-        const light = new T.Mesh(cube, turn)
+        const light = new T.Mesh(type === 'bus' ? lens : cube, turn)
         root.add(light)
+        if (type === 'bus') {
+          light.position.set(k * (end === 1 ? 0.99 : 1.086), end === 1 ? 1.06 : 0.833, end * (d + 0.008))
+          light.scale.set(0.056, 0.056, 0.025)
+          continue
+        }
         light.position.set(k * w * 0.877, small ? 0.84 : 0.86, end * (d + 0.016))
         light.scale.set(small ? 0.065 : 0.094, 0.086, 0.052)
       }
       const stop = new T.Mesh(cube, c.lamps[2])
       stop.scale.set(small ? 0.101 : 0.205, 0.139, 0.061)
-      stop.position.set(k * w * (small ? 0.18 : 0.687), 0.851, d + 0.009)
+      stop.position.set(k * w * (small ? 0.18 : type === 'bus' ? 0.776 : 0.687), 0.851, d + 0.009)
       root.add(stop)
     }
     contact(root, w * 3.6, d * 2.93)
@@ -471,6 +525,13 @@ export function traffic(scene, terrain) {
       for (const c of sim.cars) {
         c.mesh.visible = (c.x - p.x) ** 2 + (c.z - p.z) ** 2 < 218 ** 2
         if (!c.mesh.visible) continue
+        c.updateBus?.(c)
+        if (c.police)
+          c.blues.forEach((m, i) =>
+            m.color.set(
+              sim.time() < c.flashUntil && Math.floor(sim.time() * 7) % 2 === i ? 0x72edff : 0x124cc5,
+            ),
+          )
         const axle = c.d * 0.65
         const pose = terrain.vehiclePose(c, axle, axle, c.w * 0.8)
         c.mesh.position.set(c.x, pose.y + 0.016, c.z)
@@ -480,6 +541,57 @@ export function traffic(scene, terrain) {
         c.lamps[1].color.set(c.blink > 0 ? 0xffdf47 : 0x80411b)
         c.lamps[2].color.set(c.braking ? 0xff3824 : weather.autoLights ? 0xff1711 : 0x741118)
       }
+    },
+  }
+}
+
+export function semiTrailer() {
+  const root = new T.Group(),
+    frame = new T.Group(),
+    legs = new T.Group()
+  const { box, wheel } = builders(frame)
+  const black = 0x1a2230,
+    chrome = 0xc5cbd1
+  const tails = new T.MeshBasicMaterial(),
+    blink = []
+  contact(root, 4.8, 17)
+  box(0, 2.65, 0, 2.54, 2.88, 13.48, 0xedf0f3)
+  box(0, 1.19, 0, 2.55, 0.14, 13.56, chrome)
+  box(0, 0.96, 1.31, 1.72, 0.32, 10.9, black)
+  box(0, 0.53, 6.65, 2.48, 0.17, 0.21, chrome)
+  box(0, 1, -5.35, 0.12, 0.24, 0.12, black)
+  const side = livery(false)
+  panel(root, livery(true), 0, 2.64, 6.752, 2.46, 2.75)
+  for (const k of [-1, 1]) {
+    for (const z of [-3.36, 3.36]) panel(root, side, k * 1.276, 2.64, z, 6.69, 2.76, (k * Math.PI) / 2)
+    for (const z of [-6.72, 0, 6.72]) box(k * 1.26, 2.65, z, 0.06, 2.91, 0.06, chrome)
+    for (let z = -6.4; z < 6.6; z += 1.28) box(k * 1.28, 1.2, z, 0.035, 0.09, 0.16, 0xff9916)
+    for (const y of [0.51, 0.77]) box(k * 1.18, y, -0.7, 0.09, 0.105, 4.79, chrome)
+    for (const z of [2.17, 3.55, 4.93]) {
+      wheel(k * 1.03, 0.53, z, 0.53, 0.44, black)
+      wheel(k * 1.256, 0.53, z, 0.35, 0.045, chrome)
+      wheel(k * 1.29, 0.53, z, 0.18, 0.07, 0x465260)
+    }
+    box(k * 0.65, 0.84, 6.74, 0.76, 0.23, 0.085, black)
+    box(k * 0.58, 0.84, 6.79, 0.49, 0.17, 0.045, tails)
+    const amber = new T.MeshBasicMaterial()
+    blink.push(amber)
+    box(k * 0.96, 0.84, 6.79, 0.19, 0.17, 0.045, amber)
+    for (const x of [0.2, 1.06]) box(k * x, 2.62, 6.776, 0.042, 2.65, 0.042, chrome)
+    for (const h of [1.34, 3.98]) box(k * 0.62, h, 6.78, 1.2, 0.06, 0.04, 0xef5432)
+    const leg = builders(legs)
+    leg.box(k * 0.85, 0.57, -3.1, 0.16, 1.14, 0.18, black)
+    leg.box(k * 0.85, 0.06, -3.1, 0.4, 0.1, 0.38, chrome)
+  }
+  const parts = frame.children.filter((m) => m.material.isMeshPhongMaterial)
+  frame.remove(...parts)
+  root.add(frame, painted(parts, new T.MeshPhongMaterial({ vertexColors: true, shininess: 25 })), legs)
+  return {
+    root,
+    update(t, p) {
+      legs.visible = !t.coupled
+      tails.color.set(t.coupled && p.brake ? 0xff3824 : t.coupled && p.lights ? 0xf62422 : 0x861710)
+      blink.forEach((m, i) => m.color.set(t.coupled && p.blink === i * 2 - 1 ? 0xffe353 : 0xb45c13))
     },
   }
 }

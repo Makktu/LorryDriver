@@ -770,7 +770,7 @@ h2 {
   background: #470e11;
 }
 .cabin #diesel {
-  top: calc(var(--pad) + 94px);
+  top: calc(var(--pad) + 118px);
   bottom: auto;
 }
 @media (max-height: 560px), (max-width: 760px) {
@@ -816,4 +816,365 @@ h2 {
 .save-sources {
   border-top: 1px solid #ffffff24;
   padding-top: 8px;
+}
+.bank {
+  display: flex;
+  justify-content: space-between;
+  color: var(--dim);
+  font-size: 14px;
+  margin-top: 6px;
+}
+.bank b {
+  color: white;
+}
+.account {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #081321aa;
+  margin-top: 12px;
+}
+.account .row {
+  gap: 14px;
+}
+.account strong {
+  color: var(--gold);
+  font-size: 20px;
+}
+.account button {
+  margin-left: auto;
+}
+.account p {
+  margin: 5px 0;
+}
+#citation {
+  position: absolute;
+  top: 25%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #091727f5;
+  border-left: 5px solid #48aaff;
+  border-radius: 7px;
+  padding: 12px 20px;
+  font-size: 18px;
+  color: #ffdb91;
+}
+.statement {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 22px;
+  color: var(--dim);
+  font-size: 14px;
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--edge);
+  margin-top: 8px;
+}
+.statement span {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.statement b {
+  color: white;
+}
+@media (max-width: 490px) {
+  .statement {
+    grid-template-columns: 1fr;
+  }
+  .account .row {
+    flex-wrap: wrap;
+  }
+}
+.modal.pause-sheet,
+.modal.dealer {
+  width: 1000px;
+  max-height: none;
+  overflow: visible;
+  padding: 22px;
+}
+.pause-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+.pause-sheet header,
+.dealer header {
+  margin-bottom: 14px;
+}
+.pause-sheet .account {
+  margin: 0;
+}
+.pause-sheet .dev-save,
+.pause-sheet .depot-start {
+  margin-top: 10px;
+}
+.pause-sheet .dealer-link {
+  width: 100%;
+  margin-top: 10px;
+  justify-content: flex-start;
+  padding: 13px;
+  color: var(--gold);
+  border: 1px solid #ffce4d55;
+  background: #ffd14d0c;
+}
+.pause-sheet .dealer-link:hover {
+  background: #ffd14d22;
+}
+.dealer-link span {
+  margin-left: auto;
+  color: white;
+}
+.pause-columns aside {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 0 0 20px;
+  border-left: 1px solid var(--edge);
+}
+.pause-sheet #bindings {
+  flex: 1;
+  grid-template-columns: 1fr 1fr;
+  margin: 8px 0 10px;
+  gap: 5px 19px;
+  padding: 10px 0;
+}
+.pause-sheet #bindings .row {
+  gap: 3px;
+  font-size: 14px;
+}
+.pause-sheet .actions {
+  flex-wrap: nowrap;
+}
+.drive-footer {
+  margin-top: 14px;
+}
+.pause-sheet .drive-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.pause-sheet .drive-footer .actions {
+  margin: 0;
+}
+.pause-sheet .drive-footer p {
+  font-size: 14px;
+}
+.pause-sheet .account .row {
+  flex-wrap: nowrap;
+}
+.pause-sheet .statement {
+  grid-template-columns: 1fr 1fr;
+}
+.dealer header strong {
+  margin-left: auto;
+  margin-right: 20px;
+  color: var(--gold);
+  font-size: 20px;
+}
+.trucks {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+.trucks article {
+  background: linear-gradient(#263951, #132030 46%, #0a1421);
+  border: 1px solid var(--edge);
+  padding: 18px;
+  border-radius: 13px;
+}
+.trucks article.selected {
+  border-color: var(--gold);
+}
+.trucks img {
+  display: block;
+  width: 100%;
+  margin: 10px auto 14px;
+}
+.trucks p,
+.trucks article > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 5px 0;
+}
+.trucks b {
+  color: white;
+}
+.trucks article > div {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+  margin: 14px 0;
+}
+.trucks strong {
+  font-size: 20px;
+  color: var(--gold);
+}
+.trucks button {
+  width: 100%;
+  min-height: 42px;
+}
+.trucks button:disabled {
+  cursor: default;
+  color: var(--dim);
+  background: #ffffff0d;
+}
+.trucks .owned button {
+  color: #84edd8;
+  background: #49edbf18;
+}
+.deal-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+.deal-footer p {
+  flex: 1;
+}
+@media (max-aspect-ratio: 4/5) and (max-width: 740px) {
+  .modal.pause-sheet {
+    width: 510px;
+  }
+  .pause-columns {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .pause-columns aside {
+    padding: 0;
+    border: none;
+  }
+  .pause-sheet .drive-footer .actions {
+    margin-top: 12px;
+  }
+  .pause-sheet .drive-footer {
+    display: block;
+  }
+}
+.modal.dealer {
+  width: 1280px;
+}
+.trucks {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.trucks article {
+  padding: 14px;
+}
+.trucks h2 {
+  font-size: 26px;
+}
+.trucks article:nth-child(n + 4) {
+  background: linear-gradient(#344360, #16243b 45%, #10192c);
+}
+.trucks article:nth-child(n + 4) img {
+  transform: scale(1.2);
+}
+#hitch {
+  position: absolute;
+  top: calc(var(--pad) + 126px);
+  left: var(--pad);
+  background: var(--dark);
+  padding: 9px 14px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+#hitch b {
+  color: var(--gold);
+}
+.cabin #hitch {
+  top: calc(var(--pad) + 166px);
+}
+.modal.jobs {
+  padding: 24px;
+  max-height: none;
+  overflow: visible;
+  background: #121e2c;
+}
+.jobs .rig {
+  margin-left: auto;
+  text-align: right;
+  margin-right: 12px;
+  color: #ccd7e4;
+}
+.jobs strong {
+  font-size: 21px;
+  color: var(--gold);
+}
+.contracts {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+.contracts article {
+  flex: 1;
+  max-width: 290px;
+  min-width: 0;
+  background: linear-gradient(#283f58, #0b1726 78%);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 15px;
+}
+.contracts article:only-child {
+  max-width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 20px;
+}
+.contracts article:only-child canvas {
+  grid-column: 1;
+  grid-row: 1/8;
+  height: 100%;
+  object-fit: contain;
+  margin: 0;
+}
+.contracts article:only-child h3 {
+  min-height: 0;
+}
+.contracts h3 {
+  font: 700 23px/1.08 'Barlow Condensed';
+  min-height: 50px;
+  margin: 7px 0 3px;
+}
+.contracts canvas {
+  width: 100%;
+  background: #182737;
+  border-radius: 7px;
+  margin: 14px 0 8px;
+}
+.contracts .row {
+  justify-content: space-between;
+  margin: 6px 0;
+  gap: 4px;
+}
+.contracts span,
+.jobs footer p {
+  font-size: 14px;
+  color: var(--dim);
+}
+.contracts b {
+  white-space: nowrap;
+}
+.contracts .fee {
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+  margin: 13px 0;
+}
+.contracts button {
+  width: 100%;
+}
+.jobs footer {
+  justify-content: space-between;
+  margin-top: 17px;
+}
+.jobs footer button {
+  white-space: nowrap;
+  padding: 11px 18px;
+}
+#yard-route {
+  font: inherit;
+  padding: 8px 12px;
+  border: 1px solid var(--edge);
+  color: white;
+  background: #223346;
+  border-radius: 8px;
+  max-width: 55%;
 }

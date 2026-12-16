@@ -40,6 +40,11 @@ export const gold = '#ffd14d'
 export const formatDist = (d) =>
   d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d / (d > 35 ? 5 : 1)) * (d > 35 ? 5 : 1) + ' m'
 export function instruction(p, nav, job) {
+  if (job.free && !nav.stop) {
+    if (!job.target) return ['MapPin', 'Choose depot', 'M']
+    if (job.target.inside(p.x, p.z) || nav.dist < 30)
+      return ['MapPin', 'Depot', formatDist(distance(job.target.bay, [p.x, p.z]))]
+  }
   const t = nav.turn
   if (nav.stop && (nav.stop.inside(p.x, p.z) || nav.dist < 38))
     return ['MapPin', 'Diesel pump', formatDist(distance(nav.stop.bay, [p.x, p.z]))]
@@ -227,7 +232,7 @@ export function mapDraw(g, w, h, p, nav, yards, job, big = false, preview = null
   const positions = new Map()
   if (big && !view.streets)
     for (const yard of [job.target, job.to, ...(regional ? [] : yards)]) {
-      if (positions.has(yard)) continue
+      if (!yard || positions.has(yard)) continue
       const [u, v] = point(yard.bay)
       if (u < 0 || v < 0 || u > w || v > h) continue
       const radius = yard.name.length * 3.5
@@ -354,10 +359,10 @@ export function mapDraw(g, w, h, p, nav, yards, job, big = false, preview = null
   }
   if (!view.streets)
     for (const y of yards) {
-      if ((!big || (regional && y !== job.to)) && y !== job.target) continue
+      if (!job.free && (!big || (regional && y !== job.to)) && y !== job.target) continue
       const [u, v] = point(y.bay),
         active = y === job.target
-      g.fillStyle = active ? gold : y === job.to ? '#58b5ff' : '#97a8ba'
+      g.fillStyle = active ? gold : y === job.to ? '#58b5ff' : job.free ? '#59ddbf' : '#97a8ba'
       g.strokeStyle = '#19202c'
       g.lineWidth = 2
       g.beginPath()

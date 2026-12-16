@@ -485,7 +485,7 @@ export function createCab() {
         if (k === 1 ? yaw < -0.45 : yaw > -0.24) continue
         const { position, quaternion } = state.chassis
         rear.position
-          .set(1.53 * k, 2.55, -3.247)
+          .set(1.53 * k, 2.55, -3.247 - ((p.d ?? 4.1) - 4.1))
           .applyQuaternion(quaternion)
           .add(position)
         rear.rotation.set(-0.305, Math.PI + 0.282 * k, 0, 'YXZ')

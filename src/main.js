@@ -1,4 +1,10 @@
-import { restore } from './save.js'
+import { couple, parked, dock, guide } from './artic.js'
+import { fleet, trade, spec } from './fleet.js'
+import { overlaps } from './traffic.js'
+import { collide } from './sim.js'
+import { advanceDay } from './career.js'
+import { titleMenu } from './title.js'
+import { snapshot, decode, restore } from './save.js'
 import { trains } from './trains.js'
 import { nearestPump, refuel, pumpAt } from './fuel.js'
 import * as T from 'three'
@@ -7,15 +13,18 @@ import { lighting } from './lighting.js'
 import { rainfall } from './rain.js'
 import { sky, clamp } from './art.js'
 import { buildWorld } from './world.js'
-import { truck, traffic } from './vehicles.js'
+import { truck, traffic, semiTrailer } from './vehicles.js'
 import { control, matchRoad, locality, localRoads, liftAt, makeYards, wrap, route } from './map.js'
 import { start, drive, resetTruck, Dispatch } from './sim.js'
 import { Sound } from './audio.js'
-import { interfaceUI } from './ui.js'
+import { bind, interfaceUI } from './ui.js'
 import { createCab } from './cab.js'
 
 import { texture, canvas as paint } from './art.js'
 
+const loading = document.getElementById('loading')
+const progress = loading.querySelector('progress')
+progress.value = 0.15
 const canvas = document.querySelector('#game')
 const renderer = new T.WebGLRenderer({
   canvas,
@@ -41,14 +50,31 @@ sun.shadow.radius = 1.75
 scene.add(sun, sun.target)
 const yards = makeYards(),
   world = buildWorld(scene, yards),
-  lorry = truck(),
+  fleetModels = [truck()],
   ai = traffic(scene, world.terrain)
+let trailerMesh,
+  lorry = fleetModels[0]
 scene.add(lorry.root)
+function syncTruck() {
+  const next = (fleetModels[job.tier] ??= truck(spec(job)))
+  if (next === lorry) return
+  scene.remove(lorry.root)
+  lorry = next
+  scene.add(lorry.root)
+  state.chassis = lorry.root
+  pausedFrame = false
+}
 const p = start(),
   sound = new Sound(),
   keys = new Set()
 function report(event, notice) {
   sound.play(event)
+  if (event === 'paid') state.receipt = notice
+  if (event === 'ticket') {
+    state.ticket = notice
+    state.ticketUntil = job.clock + 5
+    return
+  }
   if (notice) {
     state.notice = notice
     state.until = job.clock + (event === 'paid' ? 4 : 2.6)
@@ -78,12 +104,18 @@ const state = {
 }
 const railView = trains(scene, world, sound)
 function directions() {
-  const nav = route(p.x, p.z, state.stop ?? job.target, p.a, p.lift)
+  const target = state.stop ?? job.target
+  if (!target)
+    return { line: [], dist: 0, motorways: [], road: matchRoad(p.x, p.z, p.a, p.lift).r.label }
+  const nav = route(p.x, p.z, target, p.a, p.lift)
   nav.stop = state.stop
   return nav
 }
 const ui = interfaceUI(state, action)
-await world.warm(p.x, p.z).catch(console.warn)
+progress.value = 0.3
+await world.warm(p.x, p.z, (value) => (progress.value = 0.3 + 0.7 * value)).catch(console.warn)
+progress.value = 1
+loading.hidden = true
 world.update(p.x, p.z)
 const zone = new T.Mesh(
   new T.PlaneGeometry(18, 8),
@@ -153,6 +185,15 @@ for (const s of [-1, 1])
       corners.add(bar)
     }
   }
+// Match the painted outline to the active rig's loading footprint.
+for (const k of [-1, 1]) {
+  const paint = new T.MeshBasicMaterial({ color: 0xffefbf })
+  for (const side of [true, false]) {
+    const edge = new T.Mesh(new T.BoxGeometry(side ? 0.18 : 18, 0.02, side ? 8 : 0.1), paint)
+    edge.position.set(side ? 9 * k : 0, 0, side ? 0 : 4 * k)
+    corners.add(edge)
+  }
+}
 scene.add(marker, zone, corners)
 const cabin = createCab(),
   walkers = world.walkers
@@ -166,7 +207,7 @@ function resize() {
   renderer.setSize(innerWidth, innerHeight)
   camera.aspect = innerWidth / innerHeight
   camera.updateProjectionMatrix()
-  if (state.pause) {
+  if (state.pause && state.pause !== 'title') {
     ui.modal(state.pause)
     draw(0)
   }
@@ -210,18 +251,26 @@ function pause(mode) {
   keys.clear()
   dragging = false
   state.pause = mode
+  if (mode) loading.hidden = true
   prev = performance.now()
-  ui.modal(mode)
+  if (mode === 'title') {
+    ui.modal('')
+    title.open()
+  } else {
+    title.close()
+    ui.modal(mode)
+  }
   sound.update(p, state.cab, !!mode)
 }
 function recover() {
   const blockers = [...ai.cars, ...ai.people]
+  if (p.trailer && !p.trailer.coupled) blockers.push(p.trailer)
   if (resetTruck(p, blockers, world)) return true
   // A short cul-de-sac may have no clear slot. Try the closest depot approaches.
   const distance = (y) => Math.hypot(y.x - p.x, y.z - p.z)
   for (const yard of [...yards].sort((a, b) => distance(a) - distance(b))) {
     if (distance(yard) > 150) continue
-    const test = { x: yard.x, z: yard.z }
+    const test = { x: yard.x, z: yard.z, d: p.d, trailer: p.trailer }
     if (resetTruck(test, blockers, world)) {
       Object.assign(p, test)
       return true
@@ -229,12 +278,39 @@ function recover() {
   }
   return false
 }
+function openBoard(from) {
+  state.board = job.board(from)
+  pause('jobs')
+}
+function finishBoard() {
+  state.board = null
+  state.receipt = null
+  state.until = 0
+  state.stop = null
+  state.nav = directions()
+  pause('')
+}
 function action(key, choice) {
+  const newGame = key === 'new-game'
   sound.start()
+  if (key === 'title' && state.pause === 'menu') return pause('title')
+  if (state.pause === 'title') {
+    if (key === 'resume' && state.started) return pause('')
+    if (key === 'new-game') {
+      if (!state.started) {
+        state.started = true
+        return openBoard(job.from)
+      }
+      choice = decode(fresh, state)
+      key = 'restore'
+    }
+    if (key !== 'restore') return
+  }
   if (job.failed) {
     if (key === 'enter') {
       recover()
       job.restart()
+      if (spec(job).artic) p.trailer = parked(job.from)
       keys.clear()
       camHeading = p.a
       head = headPitch = orbit = tilt = 0
@@ -244,16 +320,67 @@ function action(key, choice) {
     }
     return
   }
-  if (key === 'restore' && state.pause === 'menu') {
+  if (key === 'restore' && ['menu', 'title'].includes(state.pause)) {
     restore(state, choice)
+    syncTruck()
+    state.overhead = false
+    state.started = true
+    state.ticketUntil = 0
     camHeading = p.a
     head = headPitch = orbit = tilt = signalAngle = state.until = 0
     lag = 4.3
     navTimer = 0
     state.nav = directions()
     pausedFrame = false
+    if (newGame) return openBoard(job.from)
+    if (state.pause === 'title') return pause('')
     pause('menu')
     document.querySelector('.dev-save p').textContent = 'Drive loaded. Press Resume when ready.'
+    return
+  }
+  if (state.pause === 'jobs') {
+    const note = document.getElementById('board-note')
+    if (key.startsWith('book-')) {
+      if (!job.accept(p, state.board, Number(key.slice(5)))) {
+        note.textContent = 'Move clear of the trailer bay, then press K to try again.'
+        return
+      }
+      finishBoard()
+      report('air', 'Booked • ' + job.to.name)
+    } else if (key === 'empty') {
+      if (p.trailer?.coupled) {
+        const error = couple(p, job)
+        if (error || p.trailer.coupled) {
+          note.textContent = error || 'Release your trailer first.'
+          return
+        }
+      }
+      if (job.leave(p)) {
+        finishBoard()
+        report('air', 'Driving empty • M to find another depot')
+      }
+    } else if (['escape', 'k', 'm'].includes(key)) {
+      state.receipt = null
+      state.board = null
+      pause('')
+    }
+    return
+  }
+  if (
+    (key === 'k' || (key === 'e' && job.free && !pumpAt(p) && p.fuel)) &&
+    ['', 'menu', 'map'].includes(state.pause)
+  ) {
+    if (job.loaded || job.wait || p.filling) return report('', 'Finish your current task first')
+    const from = job.free ? job.yardAt(p) : job.from
+    if (!from) return pause('map')
+    if (job.free && Math.abs(p.v) > 0.45) return report('', 'Stop in the yard to view jobs')
+    return openBoard(from)
+  }
+  if (key === 'waypoint' && job.free && state.pause === 'map') {
+    job.target = choice === '' ? null : yards[Number(choice)]
+    state.stop = null
+    state.nav = directions()
+    ui.modal('map')
     return
   }
   if (key === 'depot' && state.pause === 'menu') {
@@ -265,6 +392,28 @@ function action(key, choice) {
     state.nav = directions()
     navTimer = 0
     pause('')
+    return
+  }
+  if (key === 'dealer' && state.pause === 'menu') return pause('dealer')
+  if (state.pause === 'dealer') {
+    if (['escape', 'menu'].includes(key)) return pause('menu')
+    if (key === 'buy' && fleet[choice]) {
+      const larger = { ...p, d: 4.1 + fleet[choice].extension / 2 }
+      if (
+        (!job.free && fleet[choice].artic && overlaps(larger, parked(job.from))) ||
+        [...ai.cars, ...ai.people].some((b) => overlaps(larger, b)) ||
+        world.obstaclesAt(p.x, p.z).some((b) => collide(larger, b))
+      ) {
+        document.querySelector('#deal-status').textContent =
+          'Move clear of the pickup bay and other vehicles before trading.'
+        return
+      }
+      if (trade(job, p, choice)) {
+        syncTruck()
+        sound.play('paid')
+        pause('menu')
+      }
+    }
     return
   }
   if (key === 'conditions') {
@@ -288,13 +437,6 @@ function action(key, choice) {
   }
   if (key === 'escape' || key === 'menu') {
     pause(state.pause && key !== 'menu' ? '' : 'menu')
-    return
-  }
-  if (key === 'offer' && state.pause === 'map') {
-    job.next(choice)
-    state.nav = directions()
-    ui.render()
-    ui.modal('map')
     return
   }
   if (key === 'm') {
@@ -328,8 +470,24 @@ function action(key, choice) {
       head = headPitch = 0
       break
     case 'c':
+      state.overhead = false
       state.cab = !state.cab
       head = headPitch = orbit = tilt = 0
+      break
+    case 'u': {
+      if (job.free) {
+        report('', 'Choose a job at a depot before coupling')
+        break
+      }
+      const error = couple(p, job)
+      if (error) report('', error)
+      break
+    }
+    case 'y':
+      if (p.trailer) {
+        state.cab = false
+        state.overhead = !state.overhead
+      }
       break
     case 'e':
       if (pumpAt(p) || !p.fuel) {
@@ -337,7 +495,7 @@ function action(key, choice) {
         break
       }
       if (!job.interact(p))
-        report('', 'Stop inside the marked bay to ' + (job.loaded ? 'unload' : 'load'))
+        report('', guide(p, job) || 'Stop inside the marked bay to ' + (job.loaded ? 'unload' : 'load'))
       break
     case 'z':
     case 'x': {
@@ -348,6 +506,7 @@ function action(key, choice) {
     }
     case 't':
       weather.skip()
+      advanceDay(job, weather.dayNumber)
       break
     case 'g':
       weather.nextWeather()
@@ -380,6 +539,10 @@ function action(key, choice) {
   }
 }
 window.addEventListener('keydown', (e) => {
+  if (state.pause === 'title') {
+    if (e.key === 'Escape' && !e.repeat) title.back()
+    return
+  }
   if (e.target.tagName === 'SELECT' && e.key !== 'Escape') return
   if (e.ctrlKey || e.altKey || e.metaKey) return
   const k = e.key.toLowerCase()
@@ -414,7 +577,7 @@ function cameraView(dt, sin, cos) {
       pitch = -0.184 + Math.min(1, Math.abs(orbit)) * 0.103 + tilt + p.acc * 0.001
     camera.fov = Math.min(96, Math.max(69, (Math.atan(1.18 / camera.aspect) * 360) / Math.PI))
     camera.updateProjectionMatrix()
-    const f = 3.21 + 0.045 * (1 - Math.cos(yaw)),
+    const f = 3.21 + spec(job).extension / 2 + 0.045 * (1 - Math.cos(yaw)),
       l = 0.619 + 0.082 * Math.sin(yaw)
     camera.position
       .set(l, 2.49 + Math.sin(p.metres * 1.3) * 0.006, -f)
@@ -428,7 +591,14 @@ function cameraView(dt, sin, cos) {
     const ca = camHeading + orbit - 0.31 / (1 + Math.abs(p.v) * 0.17)
     const high = !dragging && (p.v < 0 || yards.some((y) => y.inside(p.x, p.z, 3)))
     lag = T.MathUtils.damp(lag, high ? (p.v < -0.1 ? 6.3 : 4.3) : 0, 4, dt)
-    camera.position.set(p.x - Math.sin(ca) * 12.65, 5.88 + tilt + lag, p.z + Math.cos(ca) * 12.65)
+    // Rise above the warehouse roof as the back of the trailer approaches it.
+    const shunting = p.trailer?.coupled ? clamp(lag / 4.3, 0, 1) : 0
+    const range = p.trailer?.coupled ? 21 - 7 * shunting : 12.65 + spec(job).extension * 0.7
+    camera.position.set(
+      p.x - Math.sin(ca) * range,
+      5.88 + tilt + lag + (p.trailer?.coupled ? 3 + 8 * shunting : 0),
+      p.z + Math.cos(ca) * range,
+    )
     camera.position.y += world.terrain.height(camera.position.x, camera.position.z) + (p.lift ?? 0)
     // Keep the chase camera below a passing soffit.
     for (const r of localRoads(camera.position.x, camera.position.z, 8)) {
@@ -446,8 +616,17 @@ function cameraView(dt, sin, cos) {
           )
       }
     }
-    const ahead = 2.15 - lag * 0.75
+    const ahead = (p.trailer?.coupled ? -3 : 2.15) - lag * 0.75
     camera.lookAt(p.x + sin * ahead, p.elevation + 2.66 - lag * 0.04, p.z - cos * ahead)
+  }
+  if (state.overhead && p.trailer && !state.cab) {
+    const t = p.trailer
+    const nearby = Math.hypot(t.x - p.x, t.z - p.z) < 24
+    const a = nearby ? t.a : p.a
+    const x = nearby ? (p.x + t.x) / 2 - 3.8 * Math.sin(a) : p.x
+    const z = nearby ? (p.z + t.z) / 2 + 3.8 * Math.cos(a) : p.z
+    camera.position.set(x, p.elevation + 32, z)
+    camera.rotation.set(-Math.PI / 2, -a, 0, 'YXZ')
   }
   dome.position.copy(camera.position)
 }
@@ -469,21 +648,42 @@ function draw(dt) {
   lorry.root.position.set(p.x, pose.y + 0.015, p.z)
   lorry.root.rotation.set(pose.pitch, -p.a, pose.roll, 'YXZ')
   lorry.update(dt, p.v, p.sideLoad / 3, p.acc, p.brake, p.blink, p.lights, weather.sweep)
-  const y = job.target,
-    [bx, bz] = y.bay,
+  const t = p.trailer
+  if (t && !trailerMesh) {
+    trailerMesh = semiTrailer()
+    scene.add(trailerMesh.root)
+  }
+  if (trailerMesh) {
+    const root = trailerMesh.root
+    root.visible = !!t && Math.hypot(t.x - p.x, t.z - p.z) < 200
+    if (root.visible) {
+      const surface = world.terrain.vehiclePose(t, 5.35, 3.55)
+      // Support the box at the fifth wheel and at its own tri-axle bogie.
+      const front = t.coupled ? pose.y - 1.25 * pose.grade : surface.y + 5.35 * surface.grade
+      const back = surface.y - 3.55 * surface.grade
+      const grade = (front - back) / 8.9
+      root.position.set(t.x, back + 3.55 * grade + 0.015, t.z)
+      root.rotation.set(Math.atan(grade), -t.a, surface.roll, 'YXZ')
+      trailerMesh.update(t, p)
+    }
+  }
+  const y = job.target ?? job.from,
+    [bx, bz] = t ? y.pt(0, 24) : y.bay,
     d = Math.hypot(bx - p.x, bz - p.z)
-  corners.visible = zone.visible = d < 210
+  corners.visible = zone.visible = !job.free && d < 210
   const pad = d < 210 ? world.terrain.height(bx, bz) : 0
+  corners.scale.set(t ? 4.6 / 18 : 1, 1, t ? 15.6 / 8 : 1)
+  zone.scale.set(t ? 4.6 / 18 : 1, t ? 15.6 / 8 : 1, 1)
   corners.position.set(bx, pad + 0.085, bz)
   corners.rotation.y = -y.a + Math.PI / 2
   zone.position.set(bx, pad + 0.059, bz)
   zone.rotation.set(-Math.PI / 2, corners.rotation.y, 0, 'YXZ')
   zone.material.opacity = 0.29 + 0.08 * Math.sin(job.clock * 3)
-  zone.material.color.set(job.inBay ? 0x46ec99 : 0xffc42c)
+  zone.material.color.set(job.inBay || (t && job.loaded && dock(t, y).ready) ? 0x46ec99 : 0xffc42c)
   const scale = clamp(d * 0.059, 1.5, 9)
   marker.position.set(bx, pad + 3.4 + 0.13 * Math.sin(job.clock * 2.7) + scale * 0.57, bz)
   marker.scale.set(scale, scale * 1.125, 1)
-  marker.visible = d < 185 && d > 10 && !job.inBay
+  marker.visible = !job.free && d < 185 && d > 10 && !job.inBay
   cameraView(dt, sin, cos)
   for (const child of lorry.root.children) if (child.isGroup || child.isMesh) child.visible = !state.cab
   skyLight.update(state, camera, ai.cars)
@@ -499,14 +699,22 @@ function draw(dt) {
 let prev = performance.now(),
   pausedFrame = false
 function frame(now) {
+  if (state.pause === 'title') {
+    prev = now
+    requestAnimationFrame(frame)
+    return
+  }
   const realSeconds = Math.max(0, (now - prev) / 1000)
   const dt = Math.min(realSeconds, 0.12)
   prev = now
   const ready = world.update(p.x, p.z)
-  const loading = document.getElementById('loading')
-  loading.hidden = ready
+
+  loading.hidden = ready || !!state.pause
   if (!ready) {
-    loading.textContent = world.stream.failed ? 'Retrying map download…' : 'Loading regional roads…'
+    progress.value = world.stream.progress
+    loading.querySelector('span').textContent = world.stream.failed
+      ? 'Retrying map download…'
+      : 'Loading Roads...'
     requestAnimationFrame(frame)
     return
   }
@@ -514,6 +722,7 @@ function frame(now) {
     const surface = matchRoad(p.x, p.z, p.a, p.lift)
     const open = surface.r.motor || (!surface.outside && locality(p.x, p.z) === 'Warwickshire')
     weather.advance(realSeconds, open ? ROAD_RATE : TOWN_RATE)
+    advanceDay(job, weather.dayNumber)
     const revision = control.revision
     control.advance(realSeconds, p, weather)
     if (revision !== control.revision) navTimer = 0
@@ -524,6 +733,10 @@ function frame(now) {
       const step = Math.min(left, 1 / 60),
         a = p.a
       job.update(step, p)
+      if (state.receipt) {
+        openBoard(job.from)
+        break
+      }
       drive(step, p, keys, job, world, ai, report, weather)
       if (job.failed) {
         pause('failed')
@@ -546,4 +759,7 @@ function frame(now) {
   pausedFrame = !!state.pause
   requestAnimationFrame(frame)
 }
+const fresh = snapshot(state)
+const title = titleMenu(state, action, bind)
+pause('title')
 requestAnimationFrame(frame)

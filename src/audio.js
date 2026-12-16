@@ -120,6 +120,10 @@ export class Sound {
       case 'shift':
         note(332, 0.19, 0.36, 0, 'noise')
         break
+      case 'ticket':
+        note(870, 0.17, 0.22)
+        note(540, 0.29, 0.24, 0.18)
+        break
       case 'paid':
       case 'loaded':
         for (const [i, f] of [523, 659, 784].entries()) note(f, 0.54, 0.17, 0.12 * i)

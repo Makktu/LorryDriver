@@ -1,3 +1,6 @@
+import { clearance, dock } from './artic.js'
+import { fleet } from './fleet.js'
+import { offences } from './career.js'
 import { makeYards, width, height, district } from './map.js'
 import { start, Dispatch } from './sim.js'
 import { stations, pumpAt } from './fuel.js'
@@ -38,6 +41,7 @@ export function snapshot({ p, job, yards, weather, control, cab, sound, stop, ai
       version: 1,
       savedAt: new Date().toISOString(),
       truck: fields(p, truckDefaults),
+      trailer: p.trailer ?? null,
       cab,
       muted: sound.muted,
       station: stop ? stations.indexOf(stop) : null,
@@ -46,12 +50,19 @@ export function snapshot({ p, job, yards, weather, control, cab, sound, stop, ai
         from: job.from.i,
         offers: job.offers.map((y) => y.i),
         offer: job.offer,
+        offset: job.offset,
+        free: job.free,
+        waypoint: job.free && job.target ? job.target.i : null,
         loaded: job.loaded,
         damage: job.damage,
         wait: job.wait,
         clock: job.clock,
         count: job.count,
         earnings: job.earnings,
+        career: job.career,
+        tier: job.tier,
+        charged: job.charged,
+        fineUntil: job.fineUntil,
       },
       weather: {
         ...fields(weather, climateDefaults),
@@ -149,21 +160,83 @@ export function decode(text, state) {
   check(yards.every((y, i) => y.name === layout[i]))
   const j = s.job,
     from = index(j.from, yards)
-  const offers = list(j.offers, yards.length - 1).map((i) => index(i, yards))
-  check(new Set([from, ...offers]).size === yards.length)
+  check(
+    Array.isArray(j.offers) &&
+      j.offers.length >= 1 &&
+      (j.offers.length <= 5 || j.offers.length === yards.length - 1),
+  )
+  let offers = j.offers.map((i) => index(i, yards))
+  check(new Set([from, ...offers]).size === offers.length + 1)
   index(j.offer, offers)
+  let offer = j.offer,
+    offset = j.offset ?? 0
+  check(Number.isInteger(offset) && offset >= 0 && offset < yards.length)
+  // Old saves listed every possible destination. Keep the booked cargo and quote.
+  if (offers.length > 5) {
+    offset = offer
+    offers = [offers[offer], ...offers.filter((_, i) => i !== offer).slice(0, 4)]
+    offer = 0
+  }
   check(Number.isSafeInteger(j.count) && Number.isSafeInteger(j.earnings))
   const job = new Dispatch(yards, state.job.report, () => 0)
   job.random = state.job.random
   Object.assign(job, {
     offers,
-    offer: j.offer,
+    offer,
+    offset,
     count: number(j.count),
     clock: number(j.clock),
     earnings: j.earnings,
   })
+  // Earlier v1 saves have only a balance and completed job count.
+  job.career.opening = j.earnings
+  if (j.career !== undefined) {
+    const c = j.career
+    for (const key of ['opening', 'day', 'income', 'fuel', 'penalties', 'fines', 'tickets']) {
+      check(Number.isSafeInteger(c[key]) && (key === 'opening' || c[key] >= 0))
+      job.career[key] = c[key]
+    }
+    check(c.day >= 1)
+    if (c.last) {
+      const { kind, amount, day } = c.last
+      check(typeof kind === 'string' && Object.hasOwn(offences, kind))
+      job.career.last = { kind, amount: number(amount, 1), day: number(day, 1, c.day) }
+    }
+    check([null, 'speed', 'wrongWay'].includes(j.charged))
+    job.charged = j.charged
+    for (const key of Object.keys(offences))
+      if (j.fineUntil?.[key] != null) job.fineUntil[key] = number(j.fineUntil[key], 0, job.clock + 11)
+  }
+  if (j.tier !== undefined && j.career !== undefined) {
+    index(j.tier, fleet)
+    job.tier = j.tier
+    job.career.vehicles = number(j.career.vehicles)
+  }
+  p.d = 4.1 + fleet[job.tier].extension / 2
   job.select(from)
   if (bool(j.loaded)) Object.assign(job, { loaded: true, stage: 'delivery', target: job.to })
+  p.trailer = null
+  const free = j.free === undefined ? false : bool(j.free)
+  if (fleet[job.tier].artic && (!free || s.trailer)) {
+    const b = s.trailer
+    check(b && typeof b === 'object')
+    const t = (p.trailer = {
+      x: number(b.x, 0, width),
+      z: number(b.z, 0, height),
+      a: number(b.a, -Math.PI, Math.PI),
+      v: number(b.v, -35, 35),
+      coupled: bool(b.coupled),
+      lift: number(b.lift, -50, 100),
+      d: 6.8,
+      w: 1.28,
+    })
+    const { distance, bend } = clearance(p, t)
+    check(t.coupled ? distance < 0.001 && Math.abs(bend) <= 1.351 : dock(t, job.target).ready)
+  } else check(!s.trailer)
+  if (free) {
+    check(!j.loaded && !j.wait && job.leave(p))
+    if (j.waypoint != null) job.target = index(j.waypoint, yards)
+  }
   job.damage = number(j.damage, 0, 75)
   job.update(0, p)
   job.wait = number(j.wait, 0, 2.4)
@@ -181,6 +254,7 @@ export function decode(text, state) {
   number(w.offset, 0, 1440)
   number(w.elapsed)
   check([TOWN_RATE, ROAD_RATE].includes(w.rate))
+  weather.dayNumber = job.career.day
   weather.advance(0)
   const m = s.motorway
   check(controlModes.includes(m.mode))

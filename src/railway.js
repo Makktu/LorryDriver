@@ -107,7 +107,7 @@ export function updateCrossings(time, dt, p, cars) {
       const seconds = (pos - front) / line.speed
       if (seconds > 14 || seconds < -length / line.speed - 2) continue
       close = true
-      occupied ??= inside(p) || cars.some(inside)
+      occupied ??= inside(p) || (p.trailer && inside(p.trailer)) || cars.some(inside)
       if (seconds > 0 && seconds <= 1.5 + dt && (occupied || c.down < 1)) line.delay += dt
     }
     c.warning = close ? c.warning + dt : 0

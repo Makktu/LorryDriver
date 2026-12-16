@@ -51,6 +51,7 @@ export class Climate {
   elapsed = 0
   offset = 0
   rate = ROAD_RATE
+  dayNumber = 1
   gameSeconds = 0
   mode = 'Auto'
   lights = 'Auto'
@@ -63,6 +64,7 @@ export class Climate {
     this.advance(0)
   }
   skip() {
+    if (this.minutes >= 720) this.dayNumber++
     this.offset = (this.offset + 720) % 1440
     this.advance(0)
   }
@@ -83,6 +85,8 @@ export class Climate {
   }
   advance(dt, rate = this.rate) {
     this.rate = rate
+    const seconds = (510 * 60 + this.offset * 60 + this.gameSeconds) % 86400
+    this.dayNumber += Math.floor((seconds + dt * rate) / 86400)
     this.gameSeconds = (this.gameSeconds + dt * rate) % 86400
     this.elapsed += dt
     const t = (this.gameSeconds / 86400) * 300

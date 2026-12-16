@@ -1,0 +1,145 @@
+#title {
+  position: fixed;
+  inset: 0;
+  z-index: 21;
+  background: #08111e;
+  overflow: auto;
+}
+#title > img,
+#title:before {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 68% 50%;
+  z-index: -2;
+}
+#title:before {
+  content: '';
+  z-index: -1;
+  background:
+    linear-gradient(90deg, #070f1efc, #081323e8 22%, #0a142455 51%, transparent 73%),
+    linear-gradient(transparent 68%, #050c18ce);
+}
+#title section {
+  margin-left: 8vw;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: min(345px, 84vw);
+  padding: 40px 0;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  font: 700 min(7.4vw, 108px)/1 'Barlow Condensed';
+  letter-spacing: -0.035em;
+  transform: skewX(-11deg);
+}
+.brand i {
+  background: var(--gold);
+  width: 0.13em;
+  flex: none;
+  height: 0.7em;
+  box-shadow:
+    0.18em 0 #ffab29,
+    0.36em 0 #ed7327;
+  margin-right: 0.44em;
+}
+.strap,
+#title footer {
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.34em;
+  color: var(--gold);
+  font-weight: 700;
+  margin: 10px 0 clamp(30px, 7vh, 80px);
+}
+#title button {
+  justify-content: flex-start;
+  gap: 16px;
+  margin: 5px 0;
+  padding: 17px 20px;
+  font: 600 19px Barlow;
+  border: 1px solid #ffffff26;
+  background: #172436e8;
+}
+#title button svg:last-child {
+  margin-left: auto;
+  opacity: 0.65;
+}
+#title button[data-choice='home'] svg:last-child {
+  display: none;
+}
+#title button.go {
+  background: var(--gold);
+  color: #131b24;
+  font-weight: 700;
+}
+#title button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#title button:enabled:hover {
+  background: white;
+  color: #0a1628;
+}
+#title p {
+  color: #c6d1df;
+  line-height: 1.6;
+  margin: 18px 0;
+  font-weight: 500;
+}
+#title footer {
+  position: fixed;
+  bottom: 5vh;
+  right: 4vw;
+  margin: 0;
+  color: white;
+  font-size: 12px;
+  letter-spacing: 0.19em;
+}
+#title footer svg {
+  color: var(--gold);
+  margin-right: 6px;
+}
+#title h2 {
+  font: 700 48px/1 'Barlow Condensed';
+  margin: 0 0 12px;
+}
+#title .keys {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 32px;
+  background: #0b1627ed;
+  width: min(84vw, 640px);
+  padding: 24px;
+  margin: 14px 0;
+  border-radius: 10px;
+}
+#title .keys div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+@media (max-width: 850px) {
+  #title footer {
+    display: none;
+  }
+  .brand {
+    font-size: min(14vw, 80px);
+  }
+  #title:before {
+    background: linear-gradient(90deg, #071020f7, #071020ab 60%, #07102033);
+  }
+}
+@media (max-width: 620px) {
+  #title .keys {
+    grid-template-columns: 1fr;
+  }
+  #title > img {
+    object-position: 74% center;
+  }
+}
