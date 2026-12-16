@@ -19,6 +19,7 @@ try {
         (await response.text()).replaceAll('requestAnimationFrame(frame)', 'void 0') +
         `
 action('new-game')
+action('book-0')
 frame(prev+1)
 window.traverse=async (leg)=>{
  const y=leg?yards[0]:yards.find(y=>y.name==='Keresley Freight')

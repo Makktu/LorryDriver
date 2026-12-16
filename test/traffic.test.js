@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createTraffic, overlaps, sizes } from '../src/traffic.js'
 import { makeWalkers } from '../src/people.js'
-import { makeYards, nearest, wrap } from '../src/map.js'
+import { makeYards, nearest, wrap, along, opening } from '../src/map.js'
 import { start, Dispatch, drive } from '../src/sim.js'
 const empty = () => {}
 test('Traffic passes a parked lorry on the left, queues behind it and never overlaps', () => {
@@ -83,5 +83,48 @@ test('A pedestrian collision cancels collection or delivery, charges once and re
     assert(!job.failed)
     assert.notEqual(job.from, from)
     assert.equal(job.earnings, -90)
+  }
+})
+
+test('Remembrance Road bike and St James Lane police car clear the turn with a distant player', () => {
+  const traffic = createTraffic()
+  const [car, bike] = ['car', 'bike'].map((type) =>
+    traffic.cars.find(
+      (c) =>
+        c.type === type &&
+        (type === 'bike' ? true : c.police) &&
+        c.lane.nodes.some(
+          (n) => n.id === 'rem' && (type === 'bike' ? n.turn > 1 : Math.abs(n.turn) < 0.1),
+        ),
+    ),
+  )
+  traffic.cars.splice(0, traffic.cars.length, car, bike)
+  const [x, z, a] = along(opening, opening.len - 27, -2)
+  for (const [dc, db] of [
+    [32, 18],
+    [24, 14],
+    [18, 11],
+    [13, 7],
+    [10, 7],
+    [7, 5],
+  ]) {
+    traffic.reset(0)
+    const p = { x, z, a, v: 0 }
+    for (const c of traffic.cars) {
+      const turn = c.lane.nodes.find((n) => n.id === 'rem')
+      const s = (turn.t - (c === car ? dc : db) + c.length) % c.length
+      Object.assign(c, c.lane.sample(s), { s, v: c === car ? 9 : 5, idle: false, node: null })
+    }
+    for (let step = 0; step < 240; step++) {
+      if (step === 120) p.x += 150
+      traffic.update(0.05, p)
+      assert(!overlaps(car, bike))
+      assert(!overlaps(car, p) && !overlaps(bike, p))
+    }
+    for (const c of traffic.cars) {
+      const turn = c.lane.nodes.find((n) => n.id === 'rem')
+      const passed = (c.s - turn.t + c.length) % c.length
+      assert(passed > 10 && passed < 200, c.type + ' blocked at ' + dc + '/' + db)
+    }
   }
 })

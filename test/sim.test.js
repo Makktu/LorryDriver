@@ -53,7 +53,7 @@ test('Spawn and recovery are on the left in both directions', () => {
 test('Drive continuously to collection, brake and load, deliver and take another contract', () => {
   const { p, job, step } = fixture()
   const old = job.to
-  job.next()
+  assert(job.accept(p, job.board(job.from), 0))
   assert.notEqual(old, job.to)
   assert(!job.interact(p))
   step(531, 'w')
@@ -73,7 +73,7 @@ test('Drive continuously to collection, brake and load, deliver and take another
   assert(job.loaded)
   assert.equal(job.target, job.to)
   const target = job.to
-  job.next()
+  assert(!job.accept(p, job.board(job.from), 1))
   assert.equal(job.to, target)
   ;[p.x, p.z] = target.bay
   step(2)
@@ -84,7 +84,8 @@ test('Drive continuously to collection, brake and load, deliver and take another
   assert.equal(job.count, 1)
   assert.equal(job.earnings, Math.round(pay * 0.9))
   assert.equal(job.from, target)
-  assert.notEqual(job.to, target)
+  assert(job.free && !job.target && !job.to)
+  assert(job.accept(p, job.board(target), 0))
   assert(!job.loaded)
 })
 test('Weight changes acceleration, reverse has a delay and the parking brake holds', () => {
@@ -105,50 +106,31 @@ test('Weight changes acceleration, reverse has a delay and the parking brake hol
   assert.equal(empty.p.v, 0)
 })
 
-test('opening offers include the centre and automatic dispatch favours inter-town jobs', () => {
-  let seed = 31415
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  const job = new Dispatch(yards, noop, random)
-  assert(job.offers.slice(0, 2).some((y) => y.name === 'Corporation Street Stores'))
-  assert.notEqual(job.to.town, job.from.town)
-  assert.equal(new Set(job.offers.slice(0, 6).map((y) => y.town)).size, 6)
-  let regional = 0
-  let total = 0,
-    long = 0
-  for (let i = 0; i < 120; i++) {
-    assert.equal(new Set(job.offers).size, yards.length - 1)
-    if (job.from.town !== job.to.town) regional++
-    total += job.metres
-    if (job.metres >= 5000) long++
-    job.assign(job.to)
+test('yards have stable, distinct shortlists and book the exact advertised route and pay', () => {
+  const { job, p } = fixture()
+  const sizes = new Set()
+  for (const y of yards) {
+    const offers = job.destinations(y)
+    sizes.add(offers.length)
+    assert.deepEqual(offers, job.destinations(y))
+    assert.equal(new Set([y, ...offers]).size, offers.length + 1)
   }
-  console.log(
-    '120 automatic offers, mean metres',
-    Math.round(total / 120),
-    'over 5 km',
-    long,
-    'inter-town',
-    regional,
-  )
-  assert(total / 120 > 13000 && long > 85 && regional >= 85)
-})
-
-test('choosing a town cycles its depots, prices actual mileage and locks at loading', () => {
-  const job = new Dispatch(yards, noop, () => 0.4)
-  for (const town of ['Nuneaton', 'Rugby', 'Bedworth', 'Leamington Spa']) {
-    const visited = new Set()
-    for (let i = 0; i < 5; i++) {
-      job.next(town)
-      visited.add(job.to)
-      assert.equal(job.to.town, town)
-      assert(job.metres > 9500 && job.metres < 23000)
-      assert.equal(job.pay, Math.round(70 + job.metres * 0.19 + job.weight * 7))
-    }
-    assert.equal(visited.size, 5)
+  assert.deepEqual(sizes, new Set([1, 2, 3, 4, 5]))
+  const board = job.board(job.from)
+  const { cards } = board
+  assert.equal(cards.length, 5)
+  assert(cards.some((c) => c.via.includes('M69')))
+  assert(cards[0].metres < 5000 && cards.at(-1).metres >= 14000)
+  assert(cards.some((c) => c.metres >= 5000 && c.metres < 14000))
+  assert(cards[0].pay < cards.at(-1).pay)
+  for (const [i, c] of cards.entries()) {
+    if (i) assert(cards[i - 1].metres <= c.metres)
+    assert(job.accept(p, board, c.index))
+    for (const key of ['to', 'pay', 'weight', 'cargo', 'metres']) assert.equal(job[key], c[key])
   }
   job.loaded = true
-  job.next('Coventry')
-  assert.equal(job.to.town, 'Leamington Spa')
+  assert(!job.accept(p, board, 0))
+  assert(!job.leave(p))
 })
 test('Developer starts reset the active contract and face the road at every depot', () => {
   const { job, p } = fixture()

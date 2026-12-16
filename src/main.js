@@ -1,3 +1,5 @@
+import { startBooking } from './express.js'
+import { driveTime } from './journey.js'
 import { couple, parked, dock, guide } from './artic.js'
 import { fleet, trade, spec } from './fleet.js'
 import { overlaps } from './traffic.js'
@@ -97,18 +99,20 @@ const state = {
   weather,
   control,
   keys,
-  nav: route(p.x, p.z, job.target, p.a, p.lift),
+  nav: directions(null),
   cab: false,
   pause: '',
   until: 0,
 }
 const railView = trains(scene, world, sound)
-function directions() {
-  const target = state.stop ?? job.target
+function directions(stop = state.stop) {
+  const target = stop ?? job.target
   if (!target)
     return { line: [], dist: 0, motorways: [], road: matchRoad(p.x, p.z, p.a, p.lift).r.label }
   const nav = route(p.x, p.z, target, p.a, p.lift)
-  nav.stop = state.stop
+  nav.stop = stop
+  nav.seconds = driveTime(nav.timing, weather, job.loaded ? job.weight : 0, spec(job).artic)
+  if (job.free && !stop) startBooking(job, target, nav.seconds)
   return nav
 }
 const ui = interfaceUI(state, action)
@@ -278,8 +282,16 @@ function recover() {
   }
   return false
 }
-function openBoard(from) {
-  state.board = job.board(from)
+function openBoard(from, initial = false, mapView) {
+  const approach = route(p.x, p.z, from, p.a, p.lift)
+  const travel = driveTime(approach.timing, weather, 0, spec(job).artic)
+  state.board = job.board(from, weather, travel)
+  state.board.distance = approach.dist
+  state.board.travel = travel
+  state.board.initial = initial
+  state.board.mapView = mapView
+  state.board.preview =
+    mapView && (!job.free || job.yardAt(p) !== from || Math.abs(p.v) > 0.45 || p.filling)
   pause('jobs')
 }
 function finishBoard() {
@@ -299,7 +311,7 @@ function action(key, choice) {
     if (key === 'new-game') {
       if (!state.started) {
         state.started = true
-        return openBoard(job.from)
+        return openBoard(job.from, true)
       }
       choice = decode(fresh, state)
       key = 'restore'
@@ -332,13 +344,34 @@ function action(key, choice) {
     navTimer = 0
     state.nav = directions()
     pausedFrame = false
-    if (newGame) return openBoard(job.from)
+    if (newGame) return openBoard(job.from, true)
     if (state.pause === 'title') return pause('')
     pause('menu')
     document.querySelector('.dev-save p').textContent = 'Drive loaded. Press Resume when ready.'
     return
   }
+  if (key === 'credit' && state.pause === 'menu') {
+    job.earnings += 100000
+    job.career.opening += 100000
+    ui.modal('menu')
+    return
+  }
+  if (key === 'inspect' && state.pause === 'map') {
+    const { yard, view } = choice
+    return openBoard(yard, false, view)
+  }
   if (state.pause === 'jobs') {
+    const board = state.board
+    if (board.mapView && ['escape', 'm', 'k'].includes(key)) {
+      state.returnView = board.mapView
+      state.board = null
+      return pause('map')
+    }
+    if (key === 'navigate' && board.mapView && job.free) {
+      job.target = board.from
+      return finishBoard()
+    }
+    if (board.preview) return
     const note = document.getElementById('board-note')
     if (key.startsWith('book-')) {
       if (!job.accept(p, state.board, Number(key.slice(5)))) {
@@ -346,7 +379,7 @@ function action(key, choice) {
         return
       }
       finishBoard()
-      report('air', 'Booked • ' + job.to.name)
+      report('air', (job.deadline ? 'Express booked • ' : 'Booked • ') + job.to.name)
     } else if (key === 'empty') {
       if (p.trailer?.coupled) {
         const error = couple(p, job)
@@ -360,6 +393,7 @@ function action(key, choice) {
         report('air', 'Driving empty • M to find another depot')
       }
     } else if (['escape', 'k', 'm'].includes(key)) {
+      if (state.board.initial) return action('empty')
       state.receipt = null
       state.board = null
       pause('')
@@ -370,6 +404,7 @@ function action(key, choice) {
     (key === 'k' || (key === 'e' && job.free && !pumpAt(p) && p.fuel)) &&
     ['', 'menu', 'map'].includes(state.pause)
   ) {
+    if (job.deadline) return report('', 'Express booked • Finish delivery first')
     if (job.loaded || job.wait || p.filling) return report('', 'Finish your current task first')
     const from = job.free ? job.yardAt(p) : job.from
     if (!from) return pause('map')
@@ -579,8 +614,11 @@ function cameraView(dt, sin, cos) {
     camera.updateProjectionMatrix()
     const f = 3.21 + spec(job).extension / 2 + 0.045 * (1 - Math.cos(yaw)),
       l = 0.619 + 0.082 * Math.sin(yaw)
+    // Share one vertical offset between the road view and the cab interior.
+    const bobCycleMetres = 7.4
+    state.cabBob = Math.sin((2 * Math.PI * p.metres) / bobCycleMetres) * 0.006
     camera.position
-      .set(l, 2.49 + Math.sin(p.metres * 1.3) * 0.006, -f)
+      .set(l, 2.49 + state.cabBob, -f)
       .applyQuaternion(lorry.root.quaternion)
       .add(lorry.root.position)
     camera.rotation.set(pitch, -yaw, p.steer * 0.005, 'YXZ')

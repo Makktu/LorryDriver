@@ -45,9 +45,11 @@ export function showroom(root, { job, p }, action) {
         fleet[tier].name +
         '? Balance after trade ' +
         money(job.earnings - cost) +
-        (fleet[tier].artic
-          ? '. Collect your trailer at ' + job.from.name + ' with U.'
-          : '. Your pickup changes to match the new lorry.')
+        (job.free
+          ? '. Choose a load at any depot.'
+          : fleet[tier].artic
+            ? '. Collect your trailer at ' + job.from.name + ' with U.'
+            : '. Your pickup changes to match the new lorry.')
       cancel.hidden = confirm.hidden = false
       confirm.onclick = () => action('buy', tier)
     }

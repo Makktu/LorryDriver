@@ -1,3 +1,4 @@
+import railDecks from './rail-decks.json' with { type: 'json' }
 import { MotorwayControl, delay } from './control.js'
 import { configureMotorways } from './motorways.js'
 import signs from './rules.json' with { type: 'json' }
@@ -44,7 +45,8 @@ for (const [id, name, metres, from, to, points, oneway] of data.roads) {
     (metres === 7.4 && (name.startsWith('Ringway ') || name === 'A4053')) ||
     (from === '1691744886' && to === '605762')
   const r = {
-    profile: structures.profiles[roads.length],
+    railRamp: !!railDecks.profiles[roads.length],
+    profile: railDecks.profiles[roads.length] ?? structures.profiles[roads.length],
     kind: structures.classes[roads.length],
     ring,
     exit: ring ? (['605774', '605784'].includes(to) ? '1' : data.exits[to]) : null,
@@ -146,6 +148,10 @@ for (const e of edges) {
       local.get(k).push(e)
     }
 }
+// The spatial index includes an apron of one bucket on every side.
+export function roadEdgesAt(x, z) {
+  return local.get(bucket(Math.floor(x / 64), Math.floor(z / 64))) ?? []
+}
 export function localRoads(x, z, radius) {
   const result = new Set()
   for (let i = Math.floor((x - radius) / 64); i <= Math.floor((x + radius) / 64); i++)
@@ -176,7 +182,7 @@ export function localGreen(x, z, r = 0) {
 // A lower road can be nearer in plan than the lane on the adjacent deck.
 // Test every neighbouring span before installing a solid median barrier.
 export function clearMedian(x, z, road, lift) {
-  for (const e of local.get(bucket(Math.floor(x / 64), Math.floor(z / 64))) ?? []) {
+  for (const e of roadEdgesAt(x, z)) {
     if (e.r === road) continue
     const u = x - e.x,
       v = z - e.z
@@ -188,7 +194,7 @@ export function clearMedian(x, z, road, lift) {
 }
 export function nearby(x, z, skip) {
   return (
-    search(x, z, skip, local.get(bucket(Math.floor(x / 64), Math.floor(z / 64))) ?? []) ?? {
+    search(x, z, skip, roadEdgesAt(x, z)) ?? {
       d: Infinity,
     }
   )
@@ -391,7 +397,7 @@ export function liftAt(r, s) {
 export function matchRoad(x, z, heading, previous) {
   let best,
     score = Infinity
-  const list = local.get(bucket(Math.floor(x / 64), Math.floor(z / 64))) ?? []
+  const list = roadEdgesAt(x, z)
   for (const e of list) {
     const dx = x - e.x,
       dz = z - e.z,
@@ -448,6 +454,8 @@ export function route(x, z, yard, heading, level, live = true) {
   const line = [[...p, undefined, match.lift]],
     turns = []
   let disruption
+  let moving = 0,
+    waiting = 0
   let total = 0,
     last
   for (const [rd, u, v] of best.steps) {
@@ -456,6 +464,18 @@ export function route(x, z, yard, heading, level, live = true) {
       disruption = { event: rd.control, d: total + Math.max(0, rd.control.start - u) }
     const d = Math.sign(v - u),
       a = along(rd, u)[2] + (d < 0 ? Math.PI : 0)
+    // Only count controls passed in this direction on the remaining segment.
+    const rev = d < 0
+    const limit = Math.min(rd.limits?.[+rev] || Infinity, rd.oneway ? 60 : 50)
+    moving += Math.abs(v - u) * Math.max(rd.cost[+rev], 1 / (limit * 0.44704))
+    if (live && rd.control) waiting += delay(rd, u, v)
+    for (const c of rd.controls ?? []) {
+      if (c.rev !== rev || (c.s - u) * d <= 0 || (v - c.s) * d < 0) continue
+      if (c.kind === 'signal') waiting += 10
+      else if (c.kind === 'give_way') waiting += c.circle ? 5 : 3
+      else if (c.kind === 'stop') waiting += 6
+    }
+    if (last && Math.abs(wrap(a - last.a)) > 0.75) waiting += 3
     if (last?.rd.interchange && rd.mainline && last.rd.to === '337418') {
       turns.push({ d: total, a: 0.45, name: 'Keep right · A46 Coventry' })
     } else if (last?.rd.interchange && !rd.mainline) {
@@ -486,6 +506,10 @@ export function route(x, z, yard, heading, level, live = true) {
   }
   line.push(yard.bay)
   return {
+    affected: !live && best.steps.some(([rd, u, v]) => rd.control && delay(rd, u, v) > 0),
+    timing: inYard
+      ? { moving: 0, waiting: 0 }
+      : { moving: moving + (distance([x, z], p) + 22) / 4, waiting },
     line: inYard ? [[x, z], yard.bay] : line,
     turn: turns[0] || turn,
     dist: inYard ? distance([x, z], yard.bay) : total + distance([x, z], p) + 22,

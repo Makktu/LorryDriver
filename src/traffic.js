@@ -1,8 +1,9 @@
+import { meterEntries, meterMinis, nodeDistance } from './roundabouts.js'
 import { isBusRoad } from './bus-services.js'
 import { foulsCrossing, updateCrossings } from './railway.js'
 import { restriction } from './control.js'
 import { planRules, trafficRules } from './rules.js'
-import { catchment, journey } from './flow.js'
+import { catchment, journey, leftTrack } from './flow.js'
 import { graph, distance, along, wrap, P, shortest, spawn } from './map.js'
 import { rng, clamp } from './art.js'
 
@@ -68,7 +69,7 @@ function lane(ids) {
     return along(
       r,
       rev ? r.len - (s - item.s) : s - item.s,
-      r.oneway ? (r.ring ? r.w * 0.46 : 0) : r.w * (rev ? 0.51 : -0.51),
+      r.oneway ? (r.ring ? r.w * 0.46 : 0) : leftTrack(r, rev),
     )
   }
   // Filter the two lane offsets at each corner, then reparameterise by the distance
@@ -122,6 +123,8 @@ function lane(ids) {
       id,
       t,
       turn,
+      mini: road.minis?.has(id),
+      arm: road,
       priority: road.circle ? 6 : parts[i].r.circle ? 0 : (side ? 0 : 2) + (turn > 0.45 ? 0 : 1),
       junction: graph[id].length > 2,
     }
@@ -129,18 +132,34 @@ function lane(ids) {
   return { sample, length: total, nodes, events }
 }
 
+function ordinaryJunction(n) {
+  return n?.junction && !n.mini && !n.entering && !n.circulating
+}
 function upcoming(c) {
-  let best
+  let best, next
   for (const node of c.lane.nodes) {
     const delta = ((node.t - c.s + c.length + 19) % c.length) - 19
     if (delta > 42 || delta < -c.d - 4) continue
     if (!best || delta < best.delta) best = { ...node, delta }
+    if (delta > 0 && node.junction && (!next || delta < next.delta)) next = { ...node, delta }
   }
+  // On short links the next give-way point may already be within
+  // braking distance as the rear clears the previous junction.
+  if (
+    best &&
+    (!best.junction || best.delta < -c.d) &&
+    next?.delta < c.d + 18 &&
+    !best.mini &&
+    !best.entering &&
+    !best.circulating &&
+    ordinaryJunction(next)
+  )
+    return next
   return best
 }
 function yieldAt(c, near, p) {
   const m = c.node
-  if (!m?.junction || m.delta < 11 + c.d) return false
+  if (!m?.junction || m.delta < 4) return false
   if (m.priority === 6 || m.owner === undefined) return false
   const [x, z] = P[m.id],
     dx = x - p.x,
@@ -148,6 +167,7 @@ function yieldAt(c, near, p) {
   const forward = dx * Math.sin(p.a) - dz * Math.cos(p.a),
     across = dx * Math.cos(p.a) + dz * Math.sin(p.a)
   if (
+    m.delta >= c.d + 5 &&
     Math.abs((c.lift ?? 0) - (p.lift ?? 0)) < 3.8 &&
     Math.abs(across) < 7 &&
     forward >= -7 &&
@@ -155,6 +175,8 @@ function yieldAt(c, near, p) {
     (m.priority < 3 || (Math.abs(wrap(c.a - p.a)) > 1 && Math.abs(wrap(c.a - p.a)) < 2.7))
   )
     return true
+  if (c.move?.lead === c) return false
+  if (m.wait) return true
   const lead = near.find((b) => b.id === m.owner)
   if (
     lead &&
@@ -169,7 +191,7 @@ function reserve(cars, owners, clock) {
   const groups = new Map()
   for (const c of cars) {
     const n = c.node
-    if (!n?.junction) continue
+    if (!ordinaryJunction(n)) continue
     if (!groups.has(n.id)) groups.set(n.id, [])
     groups.get(n.id).push(c)
   }
@@ -183,7 +205,9 @@ function reserve(cars, owners, clock) {
       owners.delete(id)
       continue
     }
-    let owner = eligible.find((c) => c.id === owners.get(id) && c.node.delta < 14 + c.d)
+    let owner =
+      eligible.filter((c) => c.node.delta < c.d + 4).sort((a, b) => a.node.delta - b.node.delta)[0] ??
+      eligible.find((c) => c.id === owners.get(id) && c.node.delta < 14 + c.d)
     if (!owner) {
       // Only the lead vehicle on each approach competes. Age prevents starvation.
       const lead = eligible.filter(
@@ -192,7 +216,7 @@ function reserve(cars, owners, clock) {
       )
       function score(c) {
         const n = c.node
-        return n.delta < 11 + c.d
+        return n.delta < 5 + c.d
           ? -100 + n.delta
           : Math.max(0, n.delta - 12 - c.d) / Math.max(3, c.v) -
               0.66 * n.priority -
@@ -202,6 +226,24 @@ function reserve(cars, owners, clock) {
     }
     owners.set(id, owner.id)
     for (const c of group) c.node.owner = owner.id
+  }
+  // Book short connecting links atomically. Two drivers can each own
+  // their first junction yet need the other one's exit to complete a turn.
+  const booked = new Set()
+  const contenders = cars.filter(
+    (c) => ordinaryJunction(c.node) && c.node.owner === c.id && c.node.delta < c.d + 25,
+  )
+  const rank = (c) => c.node.delta - c.d - Math.min(12, (clock - c.arrival) * 0.5)
+  contenders.sort((a, b) => rank(a) - rank(b) || a.id - b.id)
+  for (const c of contenders) {
+    const m = c.node
+    const links = [m.id]
+    for (const n of c.lane.nodes) {
+      const d = nodeDistance(c, n)
+      if (ordinaryJunction(n) && d > m.delta + 0.01 && d < m.delta + 23) links.push(n.id)
+    }
+    if (m.delta > c.d + 4 && links.some((id) => booked.has(id))) m.wait = true
+    else for (const id of links) booked.add(id)
   }
 }
 // Visibility changes cruising speed immediately. Residual water keeps braking
@@ -214,6 +256,149 @@ function drivingConditions({ wet = 0, rain = 0, fog = 0 } = {}) {
     extraGap: 2 * wet + 5 * visibilityLoss,
   }
 }
+// At walking pace a long body can need a few inches more clearance on
+// the outside of a bend. Move towards the nearside and blend back only
+// once the tail has passed. Never displace the vehicle on the spot.
+function poseAt(c,d){
+ const q=c.lane.sample((c.s+d)%c.length)
+ const shift=c.edge??0
+ if(shift>0){
+   q.x-=shift*Math.cos(q.a)
+   q.z-=shift*Math.sin(q.a)
+ }
+ return {...q,w:c.w,d:c.d}
+}
+function squeeze(c,clock){
+ if(c.slow!=null&&clock-c.slow>5&&!c.rules.road?.oneway&&c.near.some(b=>{
+   if(b.v>.4||Math.cos(b.a-c.a)>-.1)return false
+   const side=(b.x-c.x)*Math.cos(c.a)+(b.z-c.z)*Math.sin(c.a)
+   return side>1 && (overlaps(c,b,.5)||overlaps(poseAt(c,1),b,.35))
+ })){
+   c.edgeUntil=c.s+2*c.d+4
+ }
+}
+
+// A bus can need space beyond its own junction, including part of the
+// next approach. Only negotiate after a standstill. Check the whole turn
+// against stationary bodies before asking anyone to make room.
+function negotiate(cars, clock, p, people) {
+  const waiting = []
+  for (const c of cars) {
+    if (c.idle) continue
+    if(c.v>3||c.rules.road?.motor||c.node?.circulating||c.node?.mini||c.node?.entering)c.slow=null
+    else {
+      c.slow??=clock
+      if(c.v<.3)squeeze(c,clock)
+    }
+    if (
+      c.move &&
+      (clock > c.move.until ||
+        c.move.lead.lane !== c.move.route ||
+        c.move.lead.idle ||
+        c.move.lead.s >= c.move.end)
+    ) {
+      if (c.move.lead === c && clock > c.move.until) c.retry = clock + 5
+      c.move = null
+    }
+    if (
+      c.v > 0.15 ||
+      c.move ||
+      c.rules.road?.motor ||
+      c.node?.circulating ||
+      c.node?.entering ||
+      c.node?.mini
+    ) {
+      c.still = null
+      continue
+    }
+    c.still ??= clock
+
+    if (clock - c.still > 1.6 && clock >= (c.retry ?? 0)) waiting.push(c)
+  }
+  if (!waiting.length) return
+  const outside = [p, ...people]
+  if (p.trailer) outside.push(p.trailer)
+  const pose=poseAt
+  // Prefer the driver already in the junction. Never move a queue
+  // through a red light, a closed crossing or an occupied exit.
+  const score = (c) => (c.node?.owner === c.id ? -40 : 0) + (c.node?.delta ?? 20)
+  waiting.sort((a, b) => score(a) - score(b) || a.id - b.id)
+  for (const c of waiting) {
+    if (c.move) continue
+    c.retry = clock + 1
+    const peers = c.near.filter((b) => !b.idle && Math.hypot(b.x - c.x, b.z - c.z) < 23)
+    if (c.near.some((b) => !b.idle && (b.move || (b.v > 0.25 && Math.hypot(c.x - b.x, c.z - b.z) < 30))))
+      continue
+    if (!peers.some((b) => b.still != null && clock - b.still > 1)) continue
+    // At a staggered junction clearing the first conflict can be a
+    // prerequisite for the second. Try a shorter manoeuvre in that case.
+    for (const span of [9 + c.d, 6, 3]) {
+      if (span < 9 + c.d && clock - c.still < 6) break
+      const path = []
+      const reach = Math.min(span, c.rules.stop)
+      if (reach < 2) continue
+      for (let d = 0.03; d <= reach; d += 0.2) path.push(pose(c, d))
+      const fouls = (b) => path.some((q) => overlaps(q, b, 0.111))
+      if (outside.some(fouls)) continue
+      const retreats = new Map()
+      const swept = []
+      const clear = peers.every((b) => {
+        if (!fouls(b)) return true
+        if (
+          b.still == null ||
+          clock - b.still < 1 ||
+          (Math.cos(c.a - b.a) > 0.8 && (b.x - c.x) * Math.sin(c.a) - (b.z - c.z) * Math.cos(c.a) > 0) ||
+          foulsCrossing(b, b.d + 1)
+        )
+          return false
+        // Back along already travelled road only, with room behind.
+        for (let d = 0.4; d <= Math.min(12, b.s); d += 0.4) {
+          const q = pose(b, -d)
+          if (
+            b.lane.events?.some(
+              (e) =>
+                ['signal', 'barrier', 'stop'].includes(e.kind) &&
+                nodeDistance(b, e) > -d - b.d - 1 &&
+                nodeDistance(b, e) < 0,
+            )
+          )
+            return false
+          if (
+            swept.some((o) => overlaps(q, o, 0.16)) ||
+            outside.some((o) => overlaps(q, o, 0.65)) ||
+            b.near.some((o) => overlaps(q, o, o === c ? 0.11 : 0.45))
+          )
+            return false
+          if (!fouls(q)) {
+            for (let i = 0.4; i <= d; i += 0.4) swept.push(pose(b, -i))
+            retreats.set(b, d)
+            return true
+          }
+        }
+        return false
+      })
+      if (!clear) continue
+      const move = {
+        lead: c,
+        route: c.lane,
+        end: c.s + reach - 0.1,
+        until: clock + 9 + Math.max(0, ...retreats.values()),
+      }
+      c.back = 0
+      c.move = move
+      for (const b of peers)
+        if (
+          b.still != null &&
+          (retreats.has(b) || path.some((q) => overlaps(q, b, 1.9)) || b.node?.id === c.node?.id)
+        ) {
+          b.move = move
+          b.back = retreats.get(b) ?? 0
+        }
+      break
+    }
+  }
+}
+
 function safeSpeed(c, near, p, people, conditions) {
   const { pace, grip, extraGap } = conditions
   const road = c.rules.road
@@ -229,7 +414,12 @@ function safeSpeed(c, near, p, people, conditions) {
   }
   target = Math.min(target, c.rules.cap)
   let clearance = c.rules.stop
-  if (yieldAt(c, near, p)) clearance = Math.min(clearance, Math.max(0, node.delta - c.d - 12))
+  if (yieldAt(c, near, p)) {
+    clearance = Math.min(clearance, Math.max(0, node.delta - c.d - 12))
+    // A late conflict can appear inside the normal braking buffer.
+    // Keep the losing approach outside the turn until the winner clears.
+    c.rules.stop = Math.min(c.rules.stop, Math.max(0, node.delta - c.d - 9))
+  }
   let obstacles = [p, ...near, ...people]
   if (p.trailer) obstacles.push(p.trailer)
   if (motorway) {
@@ -279,12 +469,16 @@ function safeSpeed(c, near, p, people, conditions) {
   const horizon = 8 + extraGap + c.v * 1.25 + (c.v * c.v) / (8 * grip)
   if (obstacles.length)
     for (let d = 0; d < Math.min(clearance + 2 + extraGap, horizon); d += 1.15) {
-      const q = { ...c.lane.sample(c.s + d), w: c.w, d: c.d }
+      const q=poseAt(c,d)
       const t = clamp(d / Math.max(3, c.v), 0, 2.2)
       for (const b of obstacles) {
-        const gap = b.walker ? 0.52 : 0.38
+        // Opposing traffic passing a long vehicle at a narrow exit can
+        // creep past with less side clearance. Keep the hard body check.
+        const passing = b.lane && Math.cos(q.a - b.a) < -0.8 && c.v < 3 && b.v < 3
+        const tight = (passing || (c.move?.lead === c && b.move === c.move)) && b.v < 0.4 && c.v < 2.5
+        const gap = b.walker ? 0.52 : tight ? 0.11 : passing ? 0.14 : 0.38
         if (overlaps(q, b, gap)) {
-          clearance = Math.min(clearance, Math.max(0, d - 1.8 - extraGap))
+          clearance = Math.min(clearance, Math.max(0, d - (tight ? 0.65 : 1.8 + extraGap)))
           break
         }
         if (motorway || b === p || b.walker) {
@@ -293,7 +487,21 @@ function safeSpeed(c, near, p, people, conditions) {
         }
       }
     }
+  if (c.move) {
+    const ready = c.move.lead === c && !near.some((b) => b.move === c.move && b.back > 0)
+    target = ready ? Math.min(target, 2.35) : 0
+  }
   return Math.min(target, Math.sqrt(7 * grip * clearance))
+}
+
+// Speed targets update less often than the physics. Ignore tiny tracking
+// corrections and bridge the gaps between successive braking commands.
+export function updateStopLamps(c, dt, speed, blocked) {
+  const braking = blocked || speed < 0.15 || (c.v - speed > 0.6 * dt && c.v - c.target > 0.2)
+  c.brakeHold = braking ? 0.38 : Math.max(0, (c.brakeHold ?? 0) - dt)
+  c.braking = c.brakeHold > 0
+  const level = c.brakeLevel ?? 0
+  c.brakeLevel = level + ((c.braking ? 1 : 0) - level) * (1 - Math.exp(-dt * (c.braking ? 30 : 9)))
 }
 
 export function createTraffic(terrain) {
@@ -417,7 +625,13 @@ export function createTraffic(terrain) {
         if (!c) continue
       }
       Object.assign(c, q, {
+        slow:null,edge:0,edgeUntil:0,move: null,
+        still: null,
+        retry: 0,
         flashUntil: 0,
+        brakeHold: 0,
+        brakeLevel: 0,
+        braking: false,
         idle: false,
         s: 0,
         v: r.mainline ? Math.min(c.desired * 0.85, (restriction(r, s)?.limit ?? r.limits[0]) * 0.43) : 5,
@@ -462,7 +676,10 @@ export function createTraffic(terrain) {
         )
       }
       for (const c of cars) if (!c.idle) c.rules = trafficRules(c, p, clock, conditions.grip)
+      meterEntries(cars, conditions.grip)
+      meterMinis(cars, owners, clock, conditions.grip)
       reserve(cars, owners, clock)
+      negotiate(cars, clock, p, people)
       for (const c of cars) {
         if (c.idle) {
           c.target = 0
@@ -493,31 +710,33 @@ export function createTraffic(terrain) {
             (power * conditions.grip + gravity) * dt,
           ),
       )
-      const travel = Math.min(dt * v, c.rules.stop)
-      c.rules.stop -= travel
+      const back = c.move && c.move.lead !== c && c.back > 0
+      const travel = back ? -Math.min(dt * 1.25, c.back) : Math.min(dt * v, c.rules.stop)
+      if (!back) c.rules.stop -= travel
       const s = (c.s + travel) % c.length,
-        pose = { ...c.lane.sample(s), w: c.w, d: c.d }
+        pose = poseAt(c,travel)
+      const desired=c.edgeUntil>c.s?.28:0
+      const change=clamp(desired-(c.edge??0),-dt*.14,dt*.16)
+      pose.x-=change*Math.cos(pose.a)
+      pose.z-=change*Math.sin(pose.a)
       const blocked =
         overlaps(pose, p, 0.12) ||
         (p.trailer && overlaps(pose, p.trailer, 0.12)) ||
         c.near.some((b) => overlaps(pose, b, 0.11)) ||
         people.some((b) => overlaps(pose, b, 0.18))
-      c.braking = blocked || v < c.v - 0.001 || v < 0.15
+      updateStopLamps(c, dt, v, blocked || travel < dt * v)
       c.v = blocked || travel < dt * v ? 0 : Math.min(v, c.rules.cap)
       if (!blocked) {
         Object.assign(c, pose)
+        if (back) c.back += travel
+        c.edge=(c.edge??0)+change
         c.s = s
       }
-      c.blink =
-        clock % 0.72 < 0.36 && c.lane.indicator?.(c.s)
-          ? c.lane.indicator(c.s)
-          : c.node &&
-              Math.abs(c.node.turn) > 0.47 &&
-              c.node.delta < 26 &&
-              c.node.delta > -4 &&
-              clock % 0.72 < 0.36
-            ? Math.sign(c.node.turn)
-            : 0
+      const normal =
+        c.node && Math.abs(c.node.turn) > 0.47 && c.node.delta < 26 && c.node.delta > -4
+          ? Math.sign(c.node.turn)
+          : 0
+      c.blink = clock % 0.72 < 0.36 ? (c.lane.indicator?.(c.s) ?? normal) : 0
     }
   }
   function reset(time) {
@@ -531,6 +750,9 @@ export function createTraffic(terrain) {
       c.x = -1000 - 30 * c.id
       c.z = -1000
       c.v = 0
+      c.slow=null;c.edge=c.edgeUntil=0
+      c.move = c.still = null
+      c.retry = 0
       c.stoppedAt = null
     }
   }

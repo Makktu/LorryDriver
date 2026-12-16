@@ -1,3 +1,4 @@
+import { duration } from './journey.js'
 import { fuelColour, litres } from './fuel.js'
 import { pivots, windscreen } from './rain.js'
 import * as T from 'three'
@@ -141,7 +142,15 @@ function navigation(screen, state) {
   legend(g, symbol, 25, 26, 37, '#ffcc36')
   legend(g, dist, 100, 27, 24, '#ffcc36')
   legend(g, name, 274, 27, name.length > 16 ? 20 : 24)
-  legend(g, nav.road, 197, 239, 23)
+  if (nav.seconds != null) {
+    g.save()
+    g.beginPath()
+    g.rect(6, 220, 241, 40)
+    g.clip()
+    legend(g, nav.road, 126, 239, nav.road.length > 18 ? 17 : 21)
+    g.restore()
+    legend(g, '~' + duration(nav.seconds), 319, 239, 23, '#ffcc36')
+  } else legend(g, nav.road, 197, 239, 23)
   g.restore()
   screen.tex.needsUpdate = true
 }
@@ -468,12 +477,9 @@ export function createCab() {
     eye.aspect = innerWidth / innerHeight
     eye.updateProjectionMatrix()
     eye.rotation.set(pitch, -yaw, p.steer * 0.005, 'YXZ')
-    eye.position.set(
-      Math.sin(yaw) * 0.082,
-      Math.sin(p.metres * 1.3) * 0.006,
-      -0.045 * (1 - Math.cos(yaw)),
-    )
-    wheel.rotation.z = -p.steer * 8.4
+    eye.position.set(Math.sin(yaw) * 0.082, state.cabBob, -0.045 * (1 - Math.cos(yaw)))
+    // Gentle around centre, with the original full travel at lock. Visual only.
+    wheel.rotation.z = -8.4 * p.steer * (0.23 + 0.77 * p.steer * p.steer)
     if (job.clock - last > 0.045 || job.clock < last || last < 0) {
       cluster(instruments, state)
       navigation(sat, state)

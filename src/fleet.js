@@ -98,6 +98,7 @@ export function quote(job, p, tier) {
   const cost = target.price - spec(job).credit
   let reason = ''
   if (p.trailer?.coupled) reason = 'Release your trailer first'
+  else if (job.deadline) reason = 'Finish your express job first'
   else if (job.loaded || job.wait) reason = 'Finish the current load first'
   else if (p.filling) reason = 'Finish refuelling first'
   else if (Math.abs(p.v) > 0.01) reason = 'Stop the lorry first'

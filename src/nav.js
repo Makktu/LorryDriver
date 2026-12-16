@@ -1,3 +1,4 @@
+import { expressUntil } from './express.js'
 import { stations } from './fuel.js'
 import { crossings } from './railway.js'
 import { heritage } from './heritage.js'
@@ -359,7 +360,7 @@ export function mapDraw(g, w, h, p, nav, yards, job, big = false, preview = null
   }
   if (!view.streets)
     for (const y of yards) {
-      if (!job.free && (!big || (regional && y !== job.to)) && y !== job.target) continue
+      if (!big && !job.free && y !== job.target) continue
       const [u, v] = point(y.bay),
         active = y === job.target
       g.fillStyle = active ? gold : y === job.to ? '#58b5ff' : job.free ? '#59ddbf' : '#97a8ba'
@@ -374,6 +375,13 @@ export function mapDraw(g, w, h, p, nav, yards, job, big = false, preview = null
         g.arc(u, v, 2.3, 0, tau)
         g.fillStyle = '#272a30'
         g.fill()
+      }
+      if (big && expressUntil(job, y)) {
+        g.strokeStyle = '#ff854f'
+        g.lineWidth = 2.5
+        g.beginPath()
+        g.arc(u, v, 10, 0, tau)
+        g.stroke()
       }
       if (positions.has(y))
         label(

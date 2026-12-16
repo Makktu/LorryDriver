@@ -199,10 +199,11 @@ export function lighting(scene, world, sun, ambient, dome) {
             shine * facing * 1.32,
           )
         }
-        if (facing < -0.18 && (enabled || c.braking || c.brake)) {
+        if (facing < -0.18 && (!player || enabled || c.brake)) {
           const tx = x - s * (d + 0.094) + co * off,
             tz = z + co * (d + 0.094) + s * off
-          const power = -(c.braking || c.brake ? 1.42 : 0.76) * facing
+          const brake = player ? Number(!!c.brake) : (c.brakeLevel ?? 0)
+          const power = -(0.76 + 0.66 * brake) * facing
           globes.add(
             tx,
             world.terrain.height(tx, tz) + (c.lift ?? 0) + 0.828,

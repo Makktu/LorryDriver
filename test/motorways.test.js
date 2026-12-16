@@ -136,7 +136,15 @@ test('both featured motorway runs have a real collection and a routed motorway l
     () => 0.45,
   )
   for (const ref of ['M6', 'M69']) {
-    job.next(ref)
+    const p = start()
+    const depot = yards.find((y) => y.name === (ref === 'M6' ? 'Binley Exchange' : 'St James Freight'))
+    assert(job.leave(p))
+    ;[p.x, p.z] = depot.bay
+    const board = job.board(depot)
+    const card = board.cards.find(
+      (c) => c.to.name === (ref === 'M6' ? 'Rugby · Brownsover' : 'Hinckley · Rugby Rd'),
+    )
+    assert(job.accept(p, board, card.index))
     assert.deepEqual(job.via, [ref])
     assert.equal(job.target, job.from)
     assert(job.metres > 17000)

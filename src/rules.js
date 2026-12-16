@@ -1,3 +1,4 @@
+import { indexCircles, circulatingConflict, setback, miniSetback, nodeDistance } from './roundabouts.js'
 import { crossings } from './railway.js'
 import data from './rules.json' with { type: 'json' }
 import { roads, graph, along, wrap, liftAt } from './map.js'
@@ -40,6 +41,7 @@ for (const r of roads) {
   r.arrows = [t['turn:lanes:forward'] ?? t['turn:lanes'], t['turn:lanes:backward']]
   if (t.oneway === '-1') r.limits.reverse()
 }
+indexCircles(roads)
 // Fill gaps only from unambiguous mapped neighbours on the same street.
 const inferred = roads.map((r) => {
   const limits = new Set()
@@ -74,9 +76,10 @@ for (const r of roads) {
     }
     const circle = !r.circle && incoming.some(([, o]) => o.circle)
     const mini = atNode(rev ? r.points[0] : r.points.at(-1))?.[2] === 'mini_roundabout'
+    if (mini) (r.minis ??= new Set()).add(id)
     const give =
       !r.circle &&
-      !r.ring &&
+      (!r.ring || circle) &&
       !r.mainline &&
       !(r.slip && incoming.some(([, o]) => o.mainline)) &&
       junction &&
@@ -138,9 +141,91 @@ for (const r of roads) {
           c.rev === rev && ['signal', 'give_way', 'stop'].includes(c.kind) && Math.abs(end - c.s) < 28,
       )
     )
-      add('give_way', end - direction * Math.min(6, r.len * 0.7), { circle, mini })
+      add('give_way', end - direction * Math.min(mini ? miniSetback(r) : 6, r.len * 0.7), {
+        circle,
+        mini,
+      })
   }
 }
+// The OSM extract contains both primary and far-side heads. Treat short
+// median links as part of the junction and control only its entrances.
+function junctionSignals() {
+  const seen = new Set()
+  const candidates = []
+  const surfaceNode = (id) => !graph[id].some(([, r]) => r.circle || r.mainline)
+  const isJunction = (id) => graph[id].length >= 3 && surfaceNode(id)
+  for (const id of Object.keys(graph)) {
+    if (seen.has(id) || !isJunction(id)) continue
+    const nodes = new Set([id])
+    for (const n of nodes) {
+      seen.add(n)
+      for (const [other, r] of graph[n]) {
+        // Some crossings have an extra map node inside the stop line.
+        if (
+          (r.len < 9 && graph[other].length >= 2 && surfaceNode(other)) ||
+          (r.oneway && r.len < 22 && isJunction(other) && isJunction(n))
+        )
+          nodes.add(other)
+      }
+    }
+    const arms = [],
+      inside = new Set()
+    for (const n of nodes)
+      for (const [other, r] of graph[n]) {
+        if (nodes.has(other)) {
+          inside.add(r)
+          continue
+        }
+        const rev = r.from === n
+        const gap = (c) => (rev ? c.s : r.len - c.s)
+        const heads = r.controls.filter((c) => c.kind === 'signal' && gap(c) < 35)
+        arms.push({ r, n, rev, heads, gap })
+      }
+    const tagged = arms.filter((a) => a.heads.length)
+    if (tagged.length < 2) continue
+    candidates.push({ nodes, arms, inside, tagged })
+  }
+  // Resolve ambiguous heads on short streets in favour of the better
+  // evidenced junction. A single pedestrian crossing stays bidirectional.
+  const used = new Set()
+  for (const { nodes, arms, inside, tagged } of candidates.sort(
+    (a, b) => b.tagged.length - a.tagged.length,
+  )) {
+    const active = tagged.filter((a) => a.heads.some((c) => !used.has(c)))
+    if (active.length < 2) continue
+    const group = active[0].heads.find((c) => !used.has(c)).group
+    for (const r of inside)
+      r.controls = r.controls.filter((c) => !['give_way', 'signal', 'stop'].includes(c.kind))
+    for (const { r, n, rev, heads, gap } of arms) {
+      const local = heads.filter((c) => !used.has(c))
+      for (const c of local) used.add(c)
+      r.controls = r.controls.filter(
+        (c) =>
+          !local.includes(c) && !(c.rev === rev && gap(c) < 30 && ['give_way', 'stop'].includes(c.kind)),
+      )
+      if (rev && r.oneway) continue
+      const mapped = local.find((c) => c.rev === rev)
+      const width = Math.max(...graph[n].map(([, other]) => other.w))
+      const back = Math.min(r.len * 0.85, Math.max(width + 3, mapped ? gap(mapped) : 10))
+      const s = rev ? back : r.len - back
+      const axis = Math.abs(Math.cos(approachAngle(r, rev, s) - group.a)) < 0.68 ? 1 : 0
+      r.controls.push({
+        kind: 'signal',
+        r,
+        id: n,
+        s,
+        rev,
+        axis,
+        offset: group.offset,
+        group,
+        gap: back,
+        nodes,
+      })
+    }
+  }
+}
+junctionSignals()
+
 // A mapped crossing and its approach heads often describe the same stop.
 for (const r of roads) {
   r.controls.sort((a, b) => a.rev - b.rev || (a.rev ? b.s - a.s : a.s - b.s))
@@ -150,9 +235,20 @@ for (const r of roads) {
       !list.slice(0, i).some((b) => b.kind === 'signal' && c.rev === b.rev && Math.abs(c.s - b.s) < 18),
   )
   for (const c of r.controls)
-    if (c.kind === 'give_way') {
+    if (c.kind === 'give_way' || c.kind === 'signal') {
       c.circle = graph[c.id].some(([, o]) => o.circle) && !r.circle
-      c.mini = atNode(c.rev ? r.points[0] : r.points.at(-1))?.[2] === 'mini_roundabout'
+      if (c.circle) {
+        const first = graph[c.id].find(([, o]) => o.circle && o.from === c.id)?.[1]
+        if (first) {
+          const back = Math.min(r.len * 0.85, setback(first, r, c.rev))
+          if (c.kind === 'give_way' || (c.rev ? c.s : r.len - c.s) < back) {
+            c.s = c.rev ? back : r.len - back
+            if (c.kind === 'signal') c.gap = back
+          }
+        }
+      }
+      if (c.kind === 'give_way')
+        c.mini = atNode(c.rev ? r.points[0] : r.points.at(-1))?.[2] === 'mini_roundabout'
     }
 }
 // OSM also tags some barrier lights as ordinary traffic signals. Let
@@ -170,6 +266,33 @@ export function planRules(list, r, rev, timeAt) {
   for (const c of r.controls)
     if (c.rev === rev && c.kind !== 'speed' && c.kind !== 'zebra') list.push({ ...c, t: timeAt(c.s) })
 }
+// Look along the planned exit, including the second carriageway of
+// a divided junction. Leave enough space beyond it for the whole vehicle.
+function exitBlocked(c, e, p) {
+  if (!e.nodes || !c.lane.nodes) return false
+  let exit = e.t + e.gap
+  for (const node of c.lane.nodes) {
+    if (node.t < exit - 0.1) continue
+    if (!e.nodes.has(node.id)) break
+    exit = node.t
+  }
+  const queued = [p, p.trailer, ...(c.near ?? [])].filter((b) => b && Math.abs(b.v) < 1)
+  if (!queued.length) return false
+  for (let s = exit + 4; s <= exit + 9 + 2 * c.d; s += 2) {
+    const q = c.lane.sample(s)
+    for (const b of queued) {
+      const x = b.x - q.x,
+        z = b.z - q.z
+      if (
+        Math.abs((q.lift ?? 0) - (b.lift ?? 0)) < 3 &&
+        Math.abs(x * Math.cos(q.a) + z * Math.sin(q.a)) < 1.75 &&
+        Math.abs(x * Math.sin(q.a) - z * Math.cos(q.a)) < (b.d ?? 4) + 1
+      )
+        return true
+    }
+  }
+  return false
+}
 // Return the maximum speed and the distance the front bumper can travel.
 // A driver already committed on amber must clear the crossing.
 export function trafficRules(c, p, time, grip) {
@@ -177,6 +300,45 @@ export function trafficRules(c, p, time, grip) {
     stop = Infinity,
     latest = -Infinity,
     current
+  const pass = c.lane.roundAt?.(c.s, 60)
+  if (pass?.approach) {
+    const gap = pass.entry - c.s - c.d - pass.setback
+    if (gap >= -0.05) {
+      const controlled = c.lane.events.some(
+        (e) => e.kind === 'signal' && e.t <= pass.entry && e.t > pass.entry - 28,
+      )
+      cap = Math.min(cap, Math.sqrt(4.5 ** 2 + 4 * grip * Math.max(0, gap)))
+      if (
+        gap < 25 &&
+        ((!controlled && circulatingConflict(c, pass, p)) ||
+          (pass.exit - c.s < 48 && exitBlocked(c, { t: pass.exit, gap: 0, nodes: new Set() }, p)))
+      ) {
+        stop = Math.max(0, gap - 0.8)
+        cap = Math.min(cap, Math.sqrt(5 * grip * stop))
+      }
+    }
+  }
+  // Hold vehicles upstream if a separate crossing beyond a side road is queued.
+  const node = c.node
+  if (
+    node?.junction &&
+    node.delta >= c.d + 8 &&
+    node.delta < c.d + 31 &&
+    c.lane.events?.some((e) => e.kind === 'signal' && e.t > node.t && e.t - node.t < 40)
+  ) {
+    const exit = { t: node.t, gap: 0, nodes: new Set([node.id]) }
+    const shortRed = c.lane.events.some(
+      (e) =>
+        e.kind === 'signal' &&
+        e.t > node.t &&
+        e.t - node.t < 2 * c.d + 6 &&
+        signalState(e, time) !== 'green',
+    )
+    if (shortRed || exitBlocked(c, exit, p)) {
+      stop = Math.min(stop, node.delta - c.d - 8)
+      cap = Math.min(cap, Math.sqrt(5 * grip * stop))
+    }
+  }
   for (const e of c.lane.events ?? []) {
     let d = e.t - c.s
     if (c.lane.length < 1e8) {
@@ -246,17 +408,43 @@ export function trafficRules(c, p, time, grip) {
       cap = Math.min(cap, Math.sqrt(5 * grip * Math.max(0, gap - 0.8)))
     } else if (e.kind === 'signal') {
       const light = signalState(e, time)
-      if (light === 'green' || (light === 'amber' && gap < c.v * 0.25 + (c.v * c.v) / (7 * grip)))
+      if (
+        (light === 'green' && (gap > 22 || !exitBlocked(c, e, p))) ||
+        (light === 'amber' && gap < c.v * 0.25 + (c.v * c.v) / (7 * grip))
+      )
         continue
     } else if (e.kind === 'stop') {
       if (c.stoppedAt === e) continue
       if (gap < 1.5 && c.v < 0.15) c.stoppedAt = e
     } else {
+      if (e.circle && pass?.approach && Math.abs(e.t - pass.entry) < 24) continue
       cap = Math.min(cap, Math.sqrt((e.circle || e.mini ? 4.5 : 6) ** 2 + 4 * grip * gap))
-      const [x, z, a] = along(e.r, e.s)
+      // At a mini, look for the player crossing the island, not the
+      // painted line several metres back on this vehicle's approach.
+      const [x, z, a] = along(e.r, e.mini ? (e.rev ? 0 : e.r.len) : e.s)
       const angle = a + (e.rev ? Math.PI : 0)
-      const conflict = [p, ...c.near].some((b) => {
+      const conflict = [p, p.trailer, ...c.near].some((b) => {
+        if (!b) return false
+        if (!e.circle && !e.mini && b.move?.lead === c && b.move === c.move) return false
+        // Stationary queues defer to the ordinary junction reservation
+        // after a mutual wait. Moving traffic and the player retain priority.
+        if (
+          !e.circle &&
+          !e.mini &&
+          b.lane &&
+          b.still != null &&
+          time - b.still > 1.5 &&
+          c.still != null &&
+          time - c.still > 1.5
+        )
+          return false
         if (Math.abs((b.lift ?? 0) - (c.lift ?? 0)) > 3.8) return false
+        if (
+          e.mini &&
+          b !== p &&
+          b.lane?.nodes?.some((n) => n.id === e.id && n.mini && Math.abs(nodeDistance(b, n)) < 45)
+        )
+          return false
         const dx = x - b.x,
           dz = z - b.z
         const ahead = dx * Math.sin(b.a) - dz * Math.cos(b.a)
@@ -265,7 +453,7 @@ export function trafficRules(c, p, time, grip) {
         if (Math.abs(Math.sin(b.a - angle)) < 0.24 && !e.circle) return false
         return (
           ahead > -5 &&
-          ahead < Math.max(7, b.v * 3 + 5) &&
+          ahead < Math.max(7, (b.v ?? 0) * 3 + 5) &&
           Math.abs(dx * Math.cos(b.a) + dz * Math.sin(b.a)) < 12
         )
       })

@@ -1,10 +1,11 @@
+import { deckLift, deckRoads, deckPoint } from './decks.js'
 import { stations } from './fuel.js'
 import { forecourt } from './forecourt.js'
 import { groundCover, coverAt, countryside, railTexture, verges, hedgeLeaves } from './countryside.js'
 import { clearFront } from './heritage.js'
 import { gantries } from './gantries.js'
 import { motorwayFurniture } from './motorway-art.js'
-import { roundel, markings, signalHeads } from './markings.js'
+import { roundel, markings, signalHeads, clearPaint } from './markings.js'
 import * as T from 'three'
 import {
   cube,
@@ -206,7 +207,7 @@ export function buildWorld(root, allYards, load) {
     )
     let current
     function rise(x, z) {
-      if (!current?.profile) return 0
+      if (!deckRoads.has(current)) return 0
       let best = Infinity,
         h = 0
       for (const e of current.parts) {
@@ -219,7 +220,7 @@ export function buildWorld(root, allYards, load) {
           h = liftAt(current, e.s + k)
         }
       }
-      return h
+      return deckLift(x, z, h)
     }
     function levelAt(x, z) {
       return terrain.height(x, z) + rise(x, z)
@@ -230,7 +231,7 @@ export function buildWorld(root, allYards, load) {
         tilt = pose.pitch
         roll = pose.roll
         level = pose.y + rise(x, z)
-        if (current?.profile)
+        if (deckRoads.has(current))
           tilt += Math.atan(
             (rise(x - (Math.sin(a) * d) / 2, z - (Math.cos(a) * d) / 2) -
               rise(x + (Math.sin(a) * d) / 2, z + (Math.cos(a) * d) / 2)) /
@@ -269,6 +270,13 @@ export function buildWorld(root, allYards, load) {
     }
     const localYards = pads.filter((y) => Math.abs(y.x - tile.cx) < 230 && Math.abs(y.z - tile.cz) < 230)
     const inYard = (x, z, pad = 0) => localYards.some((y) => y.inside(x, z, pad))
+    const sightLines = []
+    for (const r of roads)
+      for (const c of r.controls)
+        if (c.kind === 'signal') {
+          const [x, z] = along(r, c.s, (c.rev ? 1 : -1) * (r.w + 0.74))
+          sightLines.push([x, z])
+        }
     const avoid = []
     function lamp(x, z, a, side) {
       const { box, pt } = frame(x, z, -a),
@@ -300,13 +308,34 @@ export function buildWorld(root, allYards, load) {
           for (const side of [-1, 1]) {
             const u = side * (r.w + 1.87)
             const [px, pz] = pt(u, 0)
+            const [ex, ez, level] = deckPoint(r, s, px, pz)
+            if (Math.hypot(ex - px, ez - pz) > 0.05) continue
             const other = nearby(px, pz, r)
-            if (other.d < 7 && Math.abs(h - liftAt(other.r, other.s)) < 1.5) continue
-            box(u, 0.24, 0, 0.47, 0.58, 3.1, 0xb0ada4, 'box', pitch)
-            box(u, 0.98, 0, 0.14, 0.16, 3.1, 0x78858b, 'box', pitch)
-            box(u, 0.7, 0, 0.12, 0.65, 0.13, 0x667275)
+            if (
+              other.d < Math.max(7, other.r?.w + 1) &&
+              Math.abs(level - liftAt(other.r, other.s)) < 2.5
+            ) {
+              // Continue the parapet over seams between consecutive bridge ways.
+              const seam =
+                r.railRamp &&
+                other.r.name === r.name &&
+                [r.from, r.to].some(
+                  (n) => graph[n].length === 2 && (other.r.from === n || other.r.to === n),
+                )
+              if (!seam) continue
+            }
+            const { box: rail } = frame(px, pz, -a, terrain.height(px, pz) + level)
+            rail(0, 0.24, 0, 0.47, 0.58, 3.1, 0xb0ada4, 'box', pitch)
+            rail(0, 0.98, 0, 0.14, 0.16, 3.1, 0x78858b, 'box', pitch)
+            rail(0, 0.7, 0, 0.12, 0.65, 0.13, 0x667275)
           }
-          if ((s - 2) % 24 === 0 && h > 1.5 && nearby(x, z, r).d > 9 && !built(x, z, 2)) {
+          if (
+            (s - 2) % 24 === 0 &&
+            h > 1.5 &&
+            nearby(x, z, r).d > (r.railRamp ? 6.5 : 9) &&
+            !built(x, z, 2) &&
+            !cover(x, z, 5)
+          ) {
             box(0, -h / 2 - 0.35, 0, 2.4, h - 0.3, 1.45, 0x999689)
             box(0, -1, 0, r.w * 1.75, 0.65, 1.7, 0xb7b4aa)
             current = null
@@ -397,8 +426,9 @@ export function buildWorld(root, allYards, load) {
           if (!clear(s)) continue
           const [x, z, a] = along(r, s, side * (r.w + 0.11))
           if (!owns(x, z) || nearby(x, z, r).d < 5.3 || inYard(x, z)) continue
+          if (!clearPaint(r, s, x, z, a, 0.225, 1)) continue
           add('box', x, 0.037, z, 0.225, 0.1, 0.988, 0xc9c5b9, -a)
-          if (major) {
+          if (major && clearPaint(r, s, ...along(r, s, side * (r.w - 0.45)), 0.3, 1.02)) {
             for (const k of [0.36, 0.55]) {
               const [X, Z] = along(r, s, side * (r.w - k))
               add('box', X, 0.014, Z, 0.09, 0.008, 1.02, 0xffcd50, -a)
@@ -437,7 +467,12 @@ export function buildWorld(root, allYards, load) {
     yield* town(scene, cells, frame, solid, inYard, terrain, buildings, context, buildingsKit, cover)
     const greens = [0x61903d, 0x729a41, 0x467444, 0x688747, 0x859d45, 0x407650, 0x798f41, 0x9fa94c]
     function tree(x, z, s) {
-      if (clearFront(x, z) || cover(x, z, 2)) return
+      if (
+        clearFront(x, z) ||
+        cover(x, z, 2) ||
+        sightLines.some(([u, v]) => Math.hypot(u - x, v - z) < 6)
+      )
+        return
       const root = pick(greens)
       // Vary tree habits without changing the placement seed.
       const habit = Math.sin(x * 1.2 + z * 0.79)

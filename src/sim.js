@@ -1,3 +1,5 @@
+import { driveTime } from './journey.js'
+import { expressUntil, premium, allowance, startBooking } from './express.js'
 import { parked, dock, follow, clearance, aligned, canHook } from './artic.js'
 import { spec } from './fleet.js'
 import { newCareer, post, cite, monitor } from './career.js'
@@ -55,6 +57,9 @@ export class Dispatch {
       earnings: 0,
       count: 0,
       clock: 0,
+      claimed: {},
+      bookings: {},
+      deadline: 0,
     })
     this.assign(yards[0])
   }
@@ -79,18 +84,32 @@ export class Dispatch {
     add(pool.find((y) => y.name === feature))
     if (from.name === 'St James Freight') add(pool.find((y) => y.name === 'Corporation Street Stores'))
     const seed = from.i * 17 + this.count * 7
-    const fractions = size === 1 ? [[0, 0.4, 0.94][(from.i + this.count) % 3]] : [0.96, 0.36, 0.68, 0.15]
+    // Shortlist by proximity, then price only the finalists on the road graph.
+    const medium = 5000 + (seed % 7) * 500
+    const middle = pool.reduce((best, y) =>
+      Math.abs(distance(from.bay, y.bay) - medium) < Math.abs(distance(from.bay, best.bay) - medium)
+        ? y
+        : best,
+    )
+    const single = (from.i + this.count) % 3
+    if (size === 1) add([pool[0], middle, pool.at(-1)][single])
+    const fractions = [0.96, 0.68, 0.15]
     for (const q of fractions) {
+      if (q === 0.68) add(middle)
       const i = Math.floor(q * (pool.length - 1))
-      add(pool[Math.min(pool.length - 1, i + (q === 0 ? 0 : seed % 3))])
+      add(pool[Math.min(pool.length - 1, i + (seed % 3))])
     }
     for (const y of pool) add(y)
     return picks
   }
-  assign(from, preferred) {
+  prepare(from, preferred) {
+    this.from = from
     this.offers = this.destinations(from, preferred)
     this.offset = 0
     this.offer = preferred ? 0 : this.offers.length - 1
+  }
+  assign(from, preferred) {
+    this.prepare(from, preferred)
     this.select(from)
   }
   get free() {
@@ -99,17 +118,47 @@ export class Dispatch {
   yardAt(p) {
     return this.yards.find((y) => y.inside(p.x, p.z))
   }
-  board(from) {
+  board(from, weather, travel) {
+    if (this.free && travel != null) startBooking(this, from, travel)
     const offers = from === this.from ? this.offers : this.destinations(from)
     const offset = from === this.from ? this.offset : 0
-    const cards = offers.map((to, index) => ({ ...this.freight(from, to, index + offset), index }))
+    const cards = offers.map((to, index) => {
+      const freight = this.freight(from, to, index + offset)
+      // Price the normal route, but budget time for any current diversion.
+      const path = freight.affected ? route(from.x, from.z, to) : null
+      return {
+        ...freight,
+        index,
+        timing: path?.timing ?? freight.timing,
+        line: path?.line ?? freight.line,
+        via: path?.motorways ?? freight.via,
+        driveMetres: path ? path.dist + 22 : freight.metres,
+      }
+    })
+    const until = expressUntil(this, from)
+    if (until) {
+      const listing = this.bookings[from.i] > this.clock ? this.claimed[from.i] : until
+      const card = cards[(from.i + Math.floor(listing / 900)) % cards.length]
+      card.until = until
+      const { artic } = spec(this)
+      card.seconds = allowance(driveTime(card.timing, weather, card.weight, artic), artic)
+      card.pay = premium(card.pay)
+    }
     cards.sort((a, b) => a.metres - b.metres)
     return { from, offers, offset, cards }
   }
   accept(p, board, index) {
     if (this.loaded || this.wait || !board.offers[index] || this.failed) return false
-    if (this.free && this.yardAt(p) !== board.from) return false
-    if (p.trailer?.coupled && board.from !== this.from) return false
+    if (this.free ? this.yardAt(p) !== board.from : this.from !== board.from) return false
+    const card = board.cards.find((c) => c.index === index)
+    if (!card || this.deadline) return false
+    if (
+      card.until &&
+      (expressUntil(this, board.from) !== card.until ||
+        this.yardAt(p) !== board.from ||
+        Math.abs(p.v) > 0.45)
+    )
+      return false
     if (spec(this).artic && (!p.trailer || board.from !== this.from)) {
       const t = parked(board.from)
       if (overlaps(p, t) && !canHook(p, t)) return false
@@ -119,6 +168,12 @@ export class Dispatch {
     this.offset = board.offset
     this.offer = index
     this.select(board.from)
+    if (card.until) {
+      if (this.bookings[board.from.i] !== card.until) this.claimed[board.from.i] = card.until
+      delete this.bookings[board.from.i]
+      this.deadline = this.clock + card.seconds
+      this.pay = premium(this.pay)
+    }
     this.update(0, p)
     return true
   }
@@ -126,6 +181,9 @@ export class Dispatch {
     if (this.loaded || this.wait || this.failed || p.trailer?.coupled) return false
     Object.assign(this, {
       stage: 'free',
+      standardPay: 0,
+      deadline: 0,
+      damage: 0,
       target: null,
       to: null,
       cargo: '',
@@ -183,28 +241,6 @@ export class Dispatch {
     this.failed = false
     this.assign(this.to ?? this.from)
   }
-  next(town) {
-    if (this.failed || this.loaded || this.wait || this.free) return
-    // Featured runs use ordinary depots and the same route planner.
-    // The driver travels to the collection yard, with no teleport.
-    if (town === 'M6' || town === 'M69') {
-      const [from, to] =
-        town === 'M6'
-          ? ['Binley Exchange', 'Rugby · Brownsover']
-          : ['St James Freight', 'Hinckley · Rugby Rd']
-      const depot = (name) => this.yards.find((y) => y.name === name)
-      if (depot(from) && depot(to)) this.assign(depot(from), depot(to))
-      return
-    }
-    for (let i = 1; i <= this.offers.length; i++) {
-      const index = (this.offer + i) % this.offers.length
-      if (!town || this.offers[index].town === town) {
-        this.offer = index
-        break
-      }
-    }
-    this.select(this.from)
-  }
   freight(from, to, slot) {
     const items = spec(this).loads
     const [cargo, weight] = items[(this.count + slot) % items.length]
@@ -217,19 +253,27 @@ export class Dispatch {
       metres,
       via: planned.motorways,
       line: planned.line,
+      timing: planned.timing,
+      affected: planned.affected,
       pay: Math.round((70 + metres * 0.19 + weight * 7) * (1 + this.tier * 0.45)),
     }
   }
   select(from) {
-    const { line, ...freight } = this.freight(from, this.offers[this.offer], this.offer + this.offset)
+    const { line, timing, affected, ...freight } = this.freight(
+      from,
+      this.offers[this.offer],
+      this.offer + this.offset,
+    )
     Object.assign(this, {
       from,
       ...freight,
+      standardPay: freight.pay,
       loaded: false,
       wait: 0,
       damage: 0,
       inBay: false,
       stage: 'pickup',
+      deadline: 0,
       target: from,
     })
   }
@@ -245,6 +289,11 @@ export class Dispatch {
     if (this.failed) return
     this.clock += dt
     if (this.free) return
+    if (this.deadline && this.clock > this.deadline) {
+      this.deadline = 0
+      this.pay = this.standardPay
+      this.report('air', 'Express deadline missed • Standard pay applies')
+    }
     const [u, v] = this.target.local(p.x, p.z)
     this.inBay = p.trailer
       ? dock(p.trailer, this.target).ready &&
@@ -263,10 +312,12 @@ export class Dispatch {
       const amount = Math.round(this.pay * (1 - this.damage / 100))
       this.count++
       post(this, 'income', amount)
+      const express = this.deadline > 0
       const last = this.to
-      this.assign(last)
+      this.prepare(last)
+      this.loaded = false
       this.leave(p)
-      this.report('paid', 'Delivered  +£' + amount)
+      this.report('paid', (express ? 'Express delivered  +£' : 'Delivered  +£') + amount)
     }
     this.inBay = false
   }

@@ -769,8 +769,11 @@ h2 {
   border-color: #ff493c;
   background: #470e11;
 }
+.cabin #job:has(.express-clock) ~ #diesel {
+  top: calc(var(--pad) + 151px);
+}
 .cabin #diesel {
-  top: calc(var(--pad) + 118px);
+  top: calc(var(--pad) + 130px);
   bottom: auto;
 }
 @media (max-height: 560px), (max-width: 760px) {
@@ -1177,4 +1180,72 @@ h2 {
   background: #223346;
   border-radius: 8px;
   max-width: 55%;
+}
+.dev-tools {
+  justify-content: space-between;
+}
+.dev-tools button {
+  color: var(--gold);
+  background: #24374b;
+}
+.contracts .express {
+  border-color: #ff9564;
+  background: linear-gradient(#52332d, #101b29 70%);
+}
+.terms {
+  font-size: 14px;
+  min-height: 54px;
+  color: var(--dim);
+  padding-top: 6px;
+}
+.express .terms,
+.express-clock {
+  color: #ffac82;
+  font-variant-numeric: tabular-nums;
+}
+.express-clock {
+  font-weight: 700;
+  margin-bottom: 5px;
+}
+.contracts article:only-child canvas {
+  grid-row: 1/10;
+}
+.jobs footer {
+  gap: 10px;
+}
+.jobs footer p {
+  margin-right: auto;
+}
+#street div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#street span {
+  white-space: nowrap;
+}
+#street b {
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+.approach {
+  margin: -4px 0 14px;
+  color: #dceaff;
+  font-size: 16px;
+  font-weight: 600;
+}
+.spare,
+.contracts .spare {
+  color: #72e4c0;
+}
+.short,
+.contracts .short {
+  color: #ff926f;
+}
+.terms {
+  min-height: 76px;
+  line-height: 1.22;
+}
+.contracts article:only-child canvas {
+  grid-row: 1/11;
 }

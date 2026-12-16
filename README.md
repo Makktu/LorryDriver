@@ -4,7 +4,7 @@ Open [dist/Westway.html](./dist/Westway.html) in a desktop browser with WebGL 2.
 
 ## Coventry and Warwickshire at 1:1
 
-You can drive from Willenhall to Rugby, Leamington Spa, Nuneaton, Bedworth and Hinckley on the same continuous map. Before loading, press **M → Choose destination** to select a town. Choose the same town again to cycle through its yards. The first six offers cover all six locations. The first offer goes out of Coventry and the second goes to Corporation Street Stores.
+You can drive from Willenhall to Rugby, Leamington Spa, Nuneaton, Bedworth and Hinckley on the same continuous map. Choose your first delivery on the St James Freight job board or select **Drive empty** to look for work elsewhere.
 
 Press **M** and choose **Streets only** to inspect the street network and building footprints without the freight overlays. Use the mouse wheel or **+** and **−** to zoom, drag to pan and double-click or choose **Fit** to reset. The map is north-up. Hover over a street for its name and British National Grid coordinates and model height in metres above Ordnance Datum Newlyn (ODN). Choose **Show route** to see the depots and delivery preview again. Press **M** to drive.
 
@@ -36,7 +36,7 @@ The **Meridian 440** takes up to 25 tonnes with a 135% freight premium. The **Ti
 2. Stop within 0.58 m of the pin, with less than 0.36 m lateral error and about 12° of articulation or less. Press **U** to couple, then **E** to load. The landing legs retract automatically.
 3. Allow for the trailer cutting inside corners. In reverse, small steering inputs build angle. Straighten the tractor as the trailer turns. Pull forward if the jackknife warning appears.
 4. Reverse into the destination bay facing the exit. Align the trailer with the door to within about 7°, with the centre and rear within 1.05 m of the centreline and less than 1 m of depth error. The bay turns green. Stop, press **U** to lower the legs and release, then **E** to unload before driving away. Release is available only at the active bay.
-5. The next contract starts at the same depot. Couple again or pull clear and trade up. Manual saves preserve the trailer pose and coupling. The developer depot picker starts the tractor lined up a few metres ahead of a parked trailer for practice.
+5. After payment, choose another load and couple again, or select **Drive empty** to leave the trailer in the bay. The next depot supplies a trailer when you book. Keep the bay clear when accepting an artic job. Manual saves preserve the trailer pose and coupling.
 
 ## Developer saves
 
@@ -46,11 +46,11 @@ Press **Esc** to open **Developer · Save game**. Saving and loading are manual.
 - **Download JSON** exports the current drive to a dated file and leaves the local slot alone. Use this for backups or to move a drive to another computer.
 - **Load** offers the browser slot or a JSON file from a compatible build. Loading from the pause menu stays paused until you resume. Loading from the title screen starts driving immediately. Importing a file does not overwrite the browser slot.
 
-The save includes the depot layout, offers, current job and cargo, balance, lorry and fuel, camera mode, weather, time, diesel detour, motorway incidents and railway timings. Surrounding traffic and pedestrians repopulate. Use JSON if the browser denies local storage or when switching between the hosted and standalone versions.
+The save includes the depot layout, offers, empty driving and any depot waypoint, current job and cargo, balance, lorry and fuel, camera mode, weather, time, diesel detour, motorway incidents and railway timings. Surrounding traffic and pedestrians repopulate. Use JSON if the browser denies local storage or when switching between the hosted and standalone versions.
 
 ## Developer depot starts
 
-Press **Esc**, choose a town and depot under **Developer · Starting depot**, then click **Start here**. The picker defaults to the nearest available depot. You start parked in the selected bay facing the road. Press **E** to load for the closest other depot in town by straight-line distance, or **M** to change the offer first. Starting here replaces any current job without paying a fee or adding mileage. Earnings, fuel, time and weather carry over.
+Press **Esc**, choose a town and depot under **Developer · Starting depot**, then click **Start here**. The picker defaults to the nearest available depot. You start parked in the selected bay facing the road. Press **E** to load for the closest other depot in town by straight-line distance, or **K** to change the offer first. Starting here replaces any current job without paying a fee or adding mileage. Earnings, fuel, time and weather carry over.
 
 ## Exploring the town centres
 
@@ -90,7 +90,15 @@ The 81 forecourts are placed near OpenStreetMap fuel records with clearance for 
 
 You start in the left lane of St James Lane in a right-hand-drive rigid lorry. Follow the yellow satnav line and turn left into **St James Freight**. Bring the middle of the lorry to a stop in the yellow rectangle. The bay turns green when you are in position. Press **E**, wait for loading to finish, then follow the new route. Stop and press **E** at the other end to earn the fee. Impacts can reduce cargo condition and earnings.
 
-Press **M** before collection to preview the haul in blue or choose **Next load offer**. The yellow route always leads to your current objective. Each delivery unlocks a fresh collection at the same yard. St James Freight and 49 other depots are always available. Six out of ten additional Willenhall yards are drawn each time you open or reload the game. Earnings and progress last for the session.
+Press **K** before loading to change your booking. Press **M** to preview the haul in blue. Yellow marks the current objective. After delivery, the new yard’s board opens with your payment.
+
+Choose **Drive empty** to leave without a contract. On **M**, click a depot pin to compare its jobs. Use the wheel to zoom into crowded areas. **Back to map** keeps your view and **Route to depot** sets a waypoint when driving empty. Stop inside and press **E** or **K** to see its offers. Travelling empty earns no delivery fee and still uses diesel.
+
+Orange rings mark **express** offers. While driving empty, first viewing the board or setting a depot route starts its booking timer. You get the estimated empty drive plus 15% (at least 45 extra seconds). Reopening the board or changing waypoints won’t reset it. Stop at the depot and accept before the countdown expires. The second timer starts on acceptance and covers the estimated loaded drive, handling and a further 12% of drive time (at least 45 extra seconds). Weather and diversions affect the estimate when the timer starts. On-time deliveries pay **2.5×** the standard rate before damage deductions. If you miss the deadline, finish the run for standard pay. Timers use minutes and seconds of active simulation, pause in menus and resume from saves. The time-of-day shortcut does not advance them.
+
+The board estimates the empty drive to the depot separately from the loaded drive on each card. Express margins compare the approach against the booking window and the loaded drive plus handling against the delivery limit. The allowance for loading and unloading is 30 seconds for a rigid and 3 minutes 15 seconds for an artic, split between 75 seconds for coupling and loading and 2 minutes for reversing, dropping and unloading. The satnav shows approximate driving time remaining in active minutes and seconds. It uses route speeds, junctions, motorway delays, load and current weather. Unexpected queues and time spent manoeuvring can change the outcome.
+
+For upgrade testing, **Esc → Developer → +£100,000** adds cash per click without affecting delivery earnings or net income for the day. Save manually to keep the balance.
 
 | Input | Action |
 | --- | --- |
@@ -102,7 +110,8 @@ Press **M** before collection to preview the haul in blue or choose **Next load 
 | C | Switch cab and follow cameras |
 | Mouse in the cab | Move towards either edge to look out of the corresponding side window. Move back to the middle or press Q to face ahead |
 | Drag | Look around horizontally and vertically in the cab or orbit the follow camera. Release to recentre |
-| M / Esc | Route and load offers / pause and controls |
+| K | Open the job board before loading or when stopped in a yard |
+| M / Esc | Route map and depot waypoints / pause and controls |
 | Z / X | Left and right indicators |
 | T | Skip 12 hours without changing the forecast or contract |
 | G | Cycle through Auto, Rain, Fog, Overcast, Drizzle and Clear |
@@ -124,7 +133,7 @@ The headlights respond to darkness, rain and fog. The first press of **L** overr
 
 The display beside the clock shows your height and the gradient in the direction the cab faces. A positive percentage means uphill. The instrument cluster also shows the gradient when the low-grip warning is off. Press **M** to preview the elevation of the proposed haul in blue. Once loaded, the yellow graph follows the remaining route. Move over the profile to locate a climb or descent on the map. The arrows give cumulative ascent and descent in metres.
 
-Try **Dunsmore Avenue** between the Stretton Avenue and St James Lane ends. The south-east run climbs, with a gradient around 5–6% on part of the road. Use **M → Next load offer** before loading to select the heaviest cargo, **Machine parts (9.7 t)**.
+Try **Dunsmore Avenue** between the Stretton Avenue and St James Lane ends. The south-east run climbs, with a gradient around 5–6% on part of the road. Use **K** before loading to select the heaviest cargo, **Machine parts (9.7 t)**.
 
 The starting City 180 weighs 8.3 tonnes empty and up to 18 tonnes loaded. The engine has a low-speed torque limit and 180 kW net wheel power cap. Gravity acts along the gradient between the axles. A heavy load leaves less power per tonne to climb and reduces the effect of engine braking downhill. Watch the speed on a descent even with cruise set. The gearbox holds a lower gear under load and the engine note and fuel use respond to demand. Automatic hill hold keeps a stationary lorry still until you drive or reverse. The parking brake remains available with **B**.
 
@@ -167,11 +176,11 @@ Pedestrians walk on pavements and cross at zebra crossings. Striking one immedia
 
 The 30 × 36 km frame uses one Three.js unit per metre. The connected network has 47,937 sections covering 3,852.8 km including both directions of divided roads, plus 290,130 building outlines. Press **M → Fit** for the whole region. Zoom in for individual buildings. The frame extends past the source county boundaries in places, so roads and buildings stop at the edges of the available data.
 
-Rugby, Leamington Spa, Nuneaton and Bedworth have five depots each. Hinckley has two. After the opening collection, dispatch gives an 80% preference to other towns. Destinations rotate by town so Coventry’s larger pool of yards does not dominate. Fees include £0.19 per routed metre plus the base and cargo payments. In a seeded run, 92 of 120 offers crossed town boundaries and the mean distance was 17.5 km.
+Rugby, Leamington Spa, Nuneaton and Bedworth have five depots each. Hinckley has two. Each yard advertises one to five jobs, sorted by road distance. Local runs are under 5 km, medium runs are 5 to under 14 km, and longer runs are 14 km or more. The starter pays £70 plus £190 per routed kilometre and £7 per tonne, rounded to the nearest pound. Higher-tier lorries earn a multiplier. Offers remain stable between deliveries.
 
 ## Motorways
 
-Before collection, press **M → Choose destination**. The **Motorway runs** group offers two routes. For the M6, drive to Binley Exchange, collect and take the load to Rugby Brownsover (21.2 km loaded). For the M69, collect at St James Freight for Hinckley Rugby Road (17.5 km loaded). Both are ordinary paid contracts. Yellow marks the current objective and the dashed blue line previews the loaded leg.
+Use **K** at Binley Exchange for the M6 run to Rugby Brownsover, or at St James Freight for the M69 run to Hinckley Rugby Road. Both are ordinary paid contracts.
 
 The connected sections include the M6 from Rugby J1 through Ansty J2 to Exhall J3, the M69 from the A46 past the M6 to Hinckley J1 and short sections of the M40 and M45. There are 61.7 km of motorway carriageways counting both directions and 12.1 km of links. Where a motorway continues outside the returnable network the simulator directs all traffic off at the last usable exit. Place names on signs can refer to destinations beyond the map.
 
@@ -201,7 +210,11 @@ The lorry uses a rear-axle steering model, speed-sensitive steering, automatic g
 
 The [traffic control extract](./src/rules.json) uses the same OpenStreetMap snapshot and ODbL licence as the road graph. The snapshot has speed tags on 19,105 road sections, 2,071 matching signal or signalised crossing nodes, 109 zebra nodes and 153 mini-roundabout nodes. A single junction can use several nodes. Missing limits use matching same-street tags where possible, then urban defaults of 30 mph, 20 on living streets or 40 on trunk roads and the Ring Road. Signs show the road limit. The cab and HUD show the effective lorry limit using [UK goods vehicle limits](https://www.gov.uk/speed-limits), with one-way carriageways used as a proxy for dual carriageways on faster routes.
 
-The simulator groups nearby signals by position and level. It estimates the approach phases with a 48-second cycle in driving time, independent of the accelerated sky clock. Red and red with amber hold traffic. Amber allows a vehicle committed to the junction to clear it. The simulation uses [UK traffic signal conventions](https://www.gov.uk/guidance/the-highway-code/light-signals-controlling-traffic) and [road marking conventions](https://www.gov.uk/guidance/the-highway-code/road-markings). Stop bars, lane lines, give-way triangles, crossing zigzags and arrows are generated from the available node, lane and road geometry data. Controller timings, lane widths and individual painted positions are approximate. Vehicles consider circulating traffic from the right and slow before entering lower speed zones. Complex turn filters and lane-by-lane signal programmes are not modelled.
+The simulator groups signals by position and level, then matches approach heads to connected junction arms. Short median links share one phase plan. Drivers check the planned exit for a queue before entering on green. It estimates the approach phases with a 48-second cycle in driving time, independent of the accelerated sky clock. Red and red with amber hold traffic. Amber allows a vehicle committed to the junction to clear it. The simulation uses [UK traffic signal conventions](https://www.gov.uk/guidance/the-highway-code/light-signals-controlling-traffic) and [road marking conventions](https://www.gov.uk/guidance/the-highway-code/road-markings). Stop bars, lane lines, give-way triangles, crossing zigzags and arrows are generated from the available node, lane and road geometry data. Controller timings, lane widths and individual painted positions are approximate. Vehicles consider circulating traffic from the right and slow before entering lower speed zones. Complex turn filters and lane-by-lane signal programmes are not modelled.
+
+Roundabout driving follows [Highway Code rules 185–188](https://www.gov.uk/guidance/the-highway-code/using-the-road-159-to-203#rule185). Drivers plan a clockwise path to an exit, follow mapped lane arrows where available and otherwise infer a lane from the road width and turn. They indicate left for the first left, stay quiet on approach for intermediate exits and indicate right on approach for right turns. They indicate left after passing the exit before their own. The simulation estimates lane transitions and give-way positions from the road geometry. It checks for circulating traffic, holds approaching vehicles back from crowded merges and spaces vehicles through converging lanes. At mini-roundabouts the lead vehicle with a clear right gets priority. If every approach is waiting for another, the earliest arrival goes first.
+
+Run `node scripts/roundabouts.js` to queue mixed traffic on the mapped approaches and check that vehicles leave without overlapping. Set `SEED=1983` to vary the destinations. The test skips arms shorter than 12 metres and sites with fewer than two test vehicles. The player is outside the test area and each vehicle retires after clearing its exit.
 
 Tap steering for fine corrections. Hold to wind on more lock, and begin unwinding before the exit. Steering takes longer at speed. Cornering competes with braking for grip, and sustained excessive steering at speed causes tyre scrub, understeer and a load-shift warning. With cargo aboard a load shift damages the goods and reduces payment. Road speed alone does not determine a safe corner speed.
 
@@ -228,6 +241,7 @@ node scripts/forecourts.js
 .checks/map-tools/bin/python scripts/rules.py .checks/west-midlands.osm.pbf .checks/warwickshire.pbf .checks/leics.pbf
 node scripts/profiles.js
 .checks/map-tools/bin/python scripts/structures.py .checks/west-midlands.osm.pbf .checks/warwickshire.pbf .checks/leics.pbf
+node scripts/rail-decks.js
 npm test
 npm run build
 ```
@@ -255,6 +269,8 @@ Run `node scripts/traverse.js --regional` to stream a five-stop loop through all
 ## Bridges and traffic
 
 The [structure builder](./scripts/structures.py) compares the mapped layers at 200 crossings within the imported driving network. It samples the packed terrain at intervals of at most three metres and fits the upper surface above the lower one. Heights propagate along connected roads, including slip roads, and taper back to ground. Profiles use the section order in the matching road graph. Regenerate [structures.json](./src/structures.json) whenever the graph or terrain changes. This file includes derived OpenStreetMap road classes and building passages, under the same ODbL terms as the map.
+
+The [rail bridge builder](./scripts/rail-decks.js) intersects the road network with streamed railway geometry. Mapped barrier crossings remain at grade. Tagged rail bridges and adjacent tracks go above the road. Other tracks pass below a road deck, including both carriageways of the A45 Kenpas Highway. These clearances are estimated for the simulation.
 
 The lorry and traffic sample the selected surface at the axles. Navigation, recovery, lighting, collision and the chase camera account for the deck offset. Supports and railings are procedural. The lower road at a tunnel crossing follows the ground model and the upper road is raised. These heights, grades and spans are estimates for driving. The model covers road-over-road crossings, excluding independent railway bridges and tunnels without an intersecting drivable road.
 

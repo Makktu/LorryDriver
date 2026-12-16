@@ -1,7 +1,8 @@
+import { premium } from './express.js'
 import { clearance, dock } from './artic.js'
 import { fleet } from './fleet.js'
 import { offences } from './career.js'
-import { makeYards, width, height, district } from './map.js'
+import { matchRoad, makeYards, width, height, district } from './map.js'
 import { start, Dispatch } from './sim.js'
 import { stations, pumpAt } from './fuel.js'
 import { crossings, lines } from './railway.js'
@@ -39,6 +40,7 @@ export function snapshot({ p, job, yards, weather, control, cab, sound, stop, ai
     {
       format: 'Westway',
       version: 1,
+      railDecks: true,
       savedAt: new Date().toISOString(),
       truck: fields(p, truckDefaults),
       trailer: p.trailer ?? null,
@@ -57,6 +59,9 @@ export function snapshot({ p, job, yards, weather, control, cab, sound, stop, ai
         damage: job.damage,
         wait: job.wait,
         clock: job.clock,
+        deadline: job.deadline,
+        claimed: job.claimed,
+        bookings: job.bookings,
         count: job.count,
         earnings: job.earnings,
         career: job.career,
@@ -214,6 +219,23 @@ export function decode(text, state) {
   }
   p.d = 4.1 + fleet[job.tier].extension / 2
   job.select(from)
+  for (const [key, until] of Object.entries(j.claimed ?? {})) {
+    index(Number(key), yards)
+    job.claimed[Number(key)] = number(until, 0, job.clock + 900)
+  }
+  // Live weather and diversions at booking may differ at restore. Preserve
+  // the original clocks, including legacy contracts, without recalculating.
+  const latest = job.clock + 4 * 3600
+  for (const [key, until] of Object.entries(j.bookings ?? {})) {
+    index(Number(key), yards)
+    check(job.claimed[Number(key)] != null)
+    job.bookings[Number(key)] = number(until, 0, latest)
+  }
+  if (j.deadline) {
+    check(!j.free)
+    job.deadline = number(j.deadline, job.clock, latest)
+    job.pay = premium(job.pay)
+  }
   if (bool(j.loaded)) Object.assign(job, { loaded: true, stage: 'delivery', target: job.to })
   p.trailer = null
   const free = j.free === undefined ? false : bool(j.free)
@@ -233,6 +255,13 @@ export function decode(text, state) {
     const { distance, bend } = clearance(p, t)
     check(t.coupled ? distance < 0.001 && Math.abs(bend) <= 1.351 : dock(t, job.target).ready)
   } else check(!s.trailer)
+  // Old saves on a formerly flat track intersection belong on the new road.
+  if (!s.railDecks)
+    for (const body of [p, p.trailer]) {
+      if (!body) continue
+      const road = matchRoad(body.x, body.z, body.a)
+      if (!road.outside && road.r.railRamp) body.lift = road.lift
+    }
   if (free) {
     check(!j.loaded && !j.wait && job.leave(p))
     if (j.waypoint != null) job.target = index(j.waypoint, yards)

@@ -74,3 +74,40 @@ test('keyboard lock builds gradually and sustained high-speed cornering shifts c
   for (let i = 0; i < 92; i++) step()
   assert(job.damage > 0 && p.v < 19)
 })
+
+test('Kenpas and St James signals protect entrances, never exits or median links', () => {
+  for (const [entries, exits] of [
+    [
+      [5634, 12562, 12561, 13350],
+      [255, 12765, 13348, 13349, 13351, 7016],
+    ],
+    [[5344, 11562, 11462], []],
+  ]) {
+    const signals = (i) => roads[i].controls.filter((c) => c.kind === 'signal')
+    const heads = entries.map((i) => {
+      const controls = signals(i)
+      assert.equal(controls.length, 1, roads[i].name)
+      const head = controls[0]
+      assert(head.nodes.has(head.rev ? head.r.from : head.r.to))
+      assert(head.gap >= 8)
+      return head
+    })
+    assert.equal(new Set(heads.map((c) => c.offset)).size, 1)
+    assert.equal(heads[0].axis, heads[1].axis)
+    assert.notEqual(heads[0].axis, heads[2].axis)
+    for (const i of exits) assert.equal(signals(i).length, 0)
+  }
+})
+test('green approach waits for exit space and releases when the queue moves', () => {
+  const r = roads[5634],
+    head = r.controls.find((c) => c.kind === 'signal')
+  const lane = journey(r, head.s - 10, false, rng(12))
+  const e = lane.events.find((e) => e.kind === 'signal')
+  const t = (48 - e.offset - 24 * e.axis + 96) % 48
+  const node = lane.nodes.findLast((n) => e.nodes.has(n.id))
+  const tail = { ...lane.sample(node.t + 8), d: 2.5, v: 0 }
+  const c = { lane, s: 0, length: lane.length, d: 2.5, v: 1, near: [tail] }
+  assert(trafficRules(c, {}, t, 1).stop < 10)
+  tail.v = 5
+  assert.equal(trafficRules(c, {}, t, 1).stop, Infinity)
+})

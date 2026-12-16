@@ -6,6 +6,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { cube, panel, canvas, texture, contact, rng, tau } from './art.js'
 import { createTraffic, sizes } from './traffic.js'
 
+const stopColour = new T.Color(0xff4932)
+
 function livery(rear) {
   return texture(
     canvas(rear ? 768 : 1536, 768, (g, w, h) => {
@@ -539,7 +541,7 @@ export function traffic(scene, terrain) {
         c.lamps[3].color.set(weather.autoLights ? 0xfffbe1 : 0xbbbdbb)
         c.lamps[0].color.set(c.blink < 0 ? 0xffdf47 : 0x80411b)
         c.lamps[1].color.set(c.blink > 0 ? 0xffdf47 : 0x80411b)
-        c.lamps[2].color.set(c.braking ? 0xff3824 : weather.autoLights ? 0xff1711 : 0x741118)
+        c.lamps[2].color.set(0xff1711).lerp(stopColour, c.brakeLevel ?? 0)
       }
     },
   }

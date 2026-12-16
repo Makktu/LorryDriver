@@ -111,3 +111,36 @@ test('traffic adapts to neighbourhood changes, the morning peak and overnight qu
   for (let i = 0; i < 12; i++) ai.update(1 / 30, p, [], { minutes: 510 })
   assert(ai.cars.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 210))
 })
+
+import railDecks from '../src/rail-decks.json' with { type: 'json' }
+import { bridgeHeight } from '../src/countryside.js'
+import { crossings as gates } from '../src/railway.js'
+test('rail and road decks clear one another on both carriageways and stay flush at gates', () => {
+  const raw = new Map()
+  const size = pack.size
+  for (const tile of tiles) {
+    const [e, n] = tile.tile
+    raw.set((e - origin[0]) / size + ',' + ((origin[1] - n) / size - 1), tile)
+  }
+  function rail(x, z) {
+    const i = Math.floor(x / size),
+      j = Math.floor(z / size),
+      needs = []
+    for (let u = i - 1; u <= i + 1; u++)
+      for (let v = j - 1; v <= j + 1; v++) if (raw.has(u + ',' + v)) needs.push(u + ',' + v)
+    return bridgeHeight({ cx: (i + 0.5) * size, cz: (j + 0.5) * size, needs }, raw, terrain)(x, z)
+  }
+  const kenpas = new Set()
+  for (const [i, s, over] of railDecks.spans) {
+    const r = roads[i]
+    const [x, z] = along(r, s)
+    const delta = liftAt(r, s) - rail(x, z)
+    assert(over ? delta < -6 : delta > 6.4, r.name + ' ' + i + ' ' + delta)
+    if (r.name === 'Kenpas Highway') {
+      assert(!over)
+      kenpas.add(i)
+    }
+  }
+  assert.equal(kenpas.size, 2)
+  for (const c of gates) assert(Math.abs(rail(c.x, c.z) - liftAt(c.r, c.s)) < 0.1)
+})

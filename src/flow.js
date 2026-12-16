@@ -1,3 +1,4 @@
+import { planCircle, roundSignal, roundOffset } from './roundabouts.js'
 import { laneOffset, chooseLane } from './motorways.js'
 import { planRules } from './rules.js'
 import { towns, along, graph, liftAt, localRoads, wrap } from './map.js'
@@ -48,6 +49,36 @@ export function catchment(p, minutes) {
   }
   return { choices, total }
 }
+// Some streets are split into opposing one-way ways which share both
+// endpoints. Their mapped centrelines can be closer than two bus mirrors.
+function paired(r) {
+  return (
+    r.oneway &&
+    !r.motor &&
+    !r.circle &&
+    r.lanes === 1 &&
+    graph[r.to].some(([n, o]) => n === r.from && o.from === r.to && o !== r && o.oneway && !o.circle)
+  )
+}
+
+// Where a two-way road forks into separate carriageways the centre
+// lines meet at a point. Blend the two approach lanes into the fork.
+function forkOffset(r, s) {
+  if (r.lanes !== 1) return 0
+  const fork = (id) =>
+    graph[id].some(([, o]) => !o.oneway) &&
+    graph[id].some(([, o]) => o !== r && o.oneway && (o.from === id) !== (r.from === id))
+  const distance = Math.min(
+    s < 18 && fork(r.from) ? s : 18,
+    r.len - s < 18 && fork(r.to) ? r.len - s : 18,
+  )
+  return -Math.min(1.65, r.w - 1) * (1 - Math.max(0, distance) / 18)
+}
+
+export function leftTrack(r, rev) {
+  return (rev ? 1 : -1) * (r.w < 3 ? r.w * 0.56 : r.w * 0.51)
+}
+
 // Each route grows through legal outgoing edges and discards old segments.
 // This also serves short spurs, which can only be reached by turning around.
 export function journey(road, start, reverse, random) {
@@ -58,6 +89,15 @@ export function journey(road, start, reverse, random) {
     nodes = []
   const laneSide = random() < 0.75 ? 1 : -1
   let last = { r: road, rev: reverse, s: -(reverse ? road.len - start : start) }
+  const passes = []
+  function enter(part, approach) {
+    const pass = planCircle(part.r, part.s, approach, random)
+    if (pass) passes.push(pass)
+  }
+  if (road.circle) enter(last)
+  function roundAt(s, look = 0) {
+    return passes.find((q) => s >= q.entry - look && s < q.exit)
+  }
   segments.push(last)
   record(last)
   function extend(s) {
@@ -67,6 +107,19 @@ export function journey(road, start, reverse, random) {
       const incoming = along(last.r, last.rev ? 0 : last.r.len)[2] + (last.rev ? Math.PI : 0)
       let options = graph[id].filter(([, r]) => !r.oneway || r.from === id)
       if (options.length > 1) options = options.filter(([, r]) => r !== last.r)
+      // Keep through traffic out of tiny turning heads when a continuing
+      // road exists. Vehicles spawned in a cul-de-sac can still drive out.
+      if (options.length > 1 && !last.r.circle) {
+        const through = options.filter(
+          ([n, r]) => n !== (last.rev ? last.r.to : last.r.from) && (r.len >= 30 || graph[n].length > 1),
+        )
+        if (through.length) options = through
+      }
+      const pass = last.r.circle && passes.at(-1)
+      if (pass && pass.island === last.r.island) {
+        const planned = options.filter(([, r]) => (last.r === pass.last ? r === pass.out : r.circle))
+        if (planned.length) options = planned
+      }
       let best,
         score = -Infinity
       for (const [, r] of options) {
@@ -82,11 +135,21 @@ export function journey(road, start, reverse, random) {
           best = { r, rev, s: at, turn }
         }
       }
+      if (best.r.circle && !last.r.circle) enter(best, last)
+      const mini = last.r.minis?.has(id)
       nodes.push({
+        mini,
+        arm: mini ? last.r : undefined,
+        entering: !last.r.circle && best.r.circle,
+        circulating: !!last.r.circle,
         id,
         t: at,
         turn: best.turn,
-        junction: graph[id].length > 2 && !last.r.mainline && !last.r.merge,
+        junction:
+          graph[id].length > 2 &&
+          !last.r.mainline &&
+          !last.r.merge &&
+          !(graph[id].length === 3 && (paired(last.r) || paired(best.r))),
         priority: last.r.circle
           ? 6
           : best.r.circle
@@ -135,6 +198,7 @@ export function journey(road, start, reverse, random) {
       tail = i - 90
       while (segments.length > 1 && segments[1].s < tail) segments.shift()
       while (events.length > 1 && events[1].t < segments[0].s) events.shift()
+      while (passes.length && passes[0].exit < tail) passes.shift()
       while (nodes.length && nodes[0].t < tail) nodes.shift()
       for (const k of cache.keys()) if (k < tail) cache.delete(k)
     }
@@ -166,18 +230,35 @@ export function journey(road, start, reverse, random) {
     const part = partAt(i)
     const { r, rev } = part
     const s = rev ? r.len - (i - part.s) : i - part.s
+    const pass = passes.length && roundAt(i, 35)
+    // Short paired one-way arms share a node at the splitter tip.
+    // Keep left there, including when a bus straddles both links.
+    const mini = nodes.some((n) => n.mini && Math.abs(n.t - i) < 32)
+    const split =
+      r.oneway &&
+      !r.circle &&
+      r.len < 38 &&
+      (pass?.approach?.r === r || passes.some((q) => q.out === r && i >= q.exit && i < q.exit + r.len))
     const [x, z] = along(
       r,
       s,
       r.motor
         ? offset(i)
-        : r.oneway
-          ? r.ring
-            ? r.w * 0.46 * laneSide
-            : r.lanes >= 2 && r.w >= 3
-              ? -r.w * 0.45
-              : 0
-          : r.w * (rev ? 0.51 : -0.51),
+        : paired(r)
+          ? -Math.min(1.7, r.w - 0.95)
+          : split && (r.lanes === 1 || r.w < 2.45)
+            ? -r.w * 0.44
+            : pass && r.oneway
+              ? roundOffset(pass, r, i)
+              : r.oneway
+                ? r.ring
+                  ? r.w * 0.46 * laneSide
+                  : r.lanes >= 2 && r.w >= 3
+                    ? -r.w * 0.45
+                    : forkOffset(r, s)
+                : mini || pass || passes.some((q) => i >= q.exit && i < q.exit + 26)
+                  ? (rev ? 1 : -1) * r.w * 0.59
+                  : leftTrack(r, rev),
     )
     const result = { x, z, lift: liftAt(r, s) }
     cache.set(i, result)
@@ -202,11 +283,14 @@ export function journey(road, start, reverse, random) {
   }
   function indicator(s) {
     if (s < change.end) return Math.sign(change.to - change.from)
+    const pass = roundAt(s, 30)
+    if (pass) return roundSignal(pass, s)
+    if (passes.some((q) => s >= q.exit && s < q.exit + 5)) return 0
     const road = partAt(s).r
     if (road.merge && partAt(s + 130).r.mainline) return 1
     if (road.mainline && partAt(s + 130).r.slip) return -1
-    return 0
+    return null
   }
   extend(70)
-  return { sample, nodes, events, length: 1e9, extend, planLane, position, indicator }
+  return { sample, nodes, events, roundAt, length: 1e9, extend, planLane, position, indicator }
 }

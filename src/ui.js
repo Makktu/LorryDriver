@@ -1,3 +1,5 @@
+import { driveTime, duration, handlingTime, margin } from './journey.js'
+import { expressUntil, countdown } from './express.js'
 import { jobBoard } from './jobs.js'
 import { guide, angle } from './artic.js'
 import { spec } from './fleet.js'
@@ -235,11 +237,15 @@ export function interfaceUI(state, action) {
       return
     }
     const big = mode === 'map'
+    const remaining =
+      state.nav.seconds != null
+        ? formatDist(state.nav.dist) + ' · ~' + duration(state.nav.seconds)
+        : 'All depots'
     m.innerHTML = `<div class="panel modal ${big ? 'large' : 'pause-sheet'}" role="dialog" aria-modal="true">
   <header class="row"><div><small>Westway Logistics &nbsp; / &nbsp; Coventry &amp; Warwickshire</small><h2>${big ? 'Regional route map' : 'Drive paused'}</h2></div><button data-key="escape" title="Close" aria-label="Close">${icon('X')}</button></header>
   ${
     big
-      ? `<div class="row details">${job.free ? `<b>Driving empty</b><select id="yard-route" aria-label="Route to depot"></select><strong>${state.stop || job.target ? formatDist(state.nav.dist) : 'All depots'}</strong>` : `<b>${job.from.name} &nbsp; → &nbsp; ${job.to.name}</b><strong>${money(job.pay)} &nbsp; · &nbsp; ${formatDist(state.nav.dist)} to ${state.stop ? 'diesel' : job.stage}</strong>`}</div>
+      ? `<div class="row details">${job.free ? `<b>Driving empty</b><select id="yard-route" aria-label="Route to depot"></select><strong>${remaining}</strong>` : `<b>${job.from.name} &nbsp; → &nbsp; ${job.to.name}</b><strong>${money(job.pay)} &nbsp; · &nbsp; ${remaining} to ${state.stop ? 'diesel' : job.stage}</strong>`}</div>
   <div class="mapview"><canvas id="big" aria-label="Regional street and building map"></canvas>
   <button class="layers" aria-pressed="false">Streets only</button>
   <span class="readout" hidden></span>
@@ -261,7 +267,7 @@ export function interfaceUI(state, action) {
  </section>
  <button class="dealer-link" data-key="dealer">${icon('Truck')}<b>Lorry dealership</b><span>${spec(job).name} · ${spec(job).capacity} t</span>${icon('ChevronRight')}</button>
  <section class="dev-save">
-    <small>Developer · Save game</small>
+    <div class="row dev-tools"><small>Developer · Save game</small><button data-key="credit">+£100,000</button></div>
     <div class="actions row">
      <button data-save="browser" title="Replace the local save">${icon('Save')}Save in browser</button>
      <button data-save="download">${icon('Download')}Download JSON</button>
@@ -287,7 +293,7 @@ export function interfaceUI(state, action) {
  <p>${job.free ? 'Choose a depot on the map or drive to any yard. Stop inside and press K for jobs.' : p.trailer ? 'Reverse under the trailer. U couples, E loads. At delivery reverse into the bay, U releases and E unloads.' : 'Follow the yellow route to ' + (state.stop?.name ?? job.target.name) + '. Press E at a loading bay or P beside a diesel pump.'}</p></aside></div>`
   }
   <footer class="drive-footer"><p>${job.count} delivered &nbsp; · &nbsp; ${money(job.earnings)} balance &nbsp; · &nbsp; ${(p.metres / 1000).toFixed(1)} km driven</p>
-  <div class="actions row">${big && !job.loaded && !job.wait && (!job.free || job.yardAt(p)) ? '<button class="offer" data-key="k">Job board ' + icon('ChevronRight') + '</button>' : ''}${!big ? '<button data-key="conditions">' + icon('Cloud') + 'Weather</button>' : ''}<button data-key="r">${icon('RotateCcw')}Recover</button>
+  <div class="actions row">${big && !job.loaded && !job.deadline && !job.wait && (!job.free || job.yardAt(p)) ? '<button class="offer" data-key="k">Job board ' + icon('ChevronRight') + '</button>' : ''}${!big ? '<button data-key="conditions">' + icon('Cloud') + 'Weather</button>' : ''}<button data-key="r">${icon('RotateCcw')}Recover</button>
   <button data-key="${big ? 'menu' : 'm'}">${icon(big ? 'Truck' : 'Map')}${big ? 'Controls' : 'Route map'}</button>
   <button data-key="escape" class="primary">${icon('Play')}Resume</button></div></footer></div>`
     refresh()
@@ -359,11 +365,13 @@ export function interfaceUI(state, action) {
             : ''
         const dist = formatDist(leg.dist + (preview ? 22 : 0))
         status.textContent = job.free
-          ? 'Green pins mark depots. Stop inside any yard and press K to see the jobs on offer.'
+          ? 'Click a depot to browse jobs. Orange rings mark express loads paying 2.5×.'
           : [
               job.cargo + ' · ' + job.weight + ' t',
               dist +
-                (preview ? ' haul' : ' remaining') +
+                (preview
+                  ? ' haul · ~' + duration(driveTime(leg.timing, weather, job.weight, spec(job).artic))
+                  : ' remaining') +
                 (leg.motorways.length ? ' via ' + leg.motorways.join(' / ') : ''),
               text,
               job.loaded ? 100 - job.damage + '% intact' : 'Awaiting collection',
@@ -388,6 +396,10 @@ export function interfaceUI(state, action) {
       )
       if (job.free && !state.stop && !job.target)
         Object.assign(view, { x: width / 2, z: height / 2, zoom: 1 })
+      if (state.returnView) {
+        Object.assign(view, state.returnView)
+        state.returnView = null
+      }
       const paint = () =>
         mapDraw(fitCanvas(c, w, h), w, h, p, state.nav, yards, job, true, preview, view)
       $('relief').textContent = 'Loading profile…'
@@ -471,14 +483,62 @@ export function interfaceUI(state, action) {
         e.preventDefault()
         zoom(view.zoom * Math.exp(-0.003 * e.deltaY), e.offsetX - w / 2, e.offsetY - h / 2)
       }
-      c.onpointerdown = (e) => c.setPointerCapture(e.pointerId)
+      function hit(e) {
+        if (view.streets) return
+        const rect = c.getBoundingClientRect()
+        let best = 13,
+          yard
+        for (const y of yards) {
+          const d = Math.hypot(
+            (y.bay[0] - view.x) * base * view.zoom + w / 2 - ((e.clientX - rect.left) * w) / rect.width,
+            (y.bay[1] - view.z) * base * view.zoom + h / 2 - ((e.clientY - rect.top) * h) / rect.height,
+          )
+          if (d < best) {
+            yard = y
+            best = d
+          }
+        }
+        return yard
+      }
+      let drag
+      c.onpointerdown = (e) => {
+        if (e.button !== 0) return
+        drag = { x: e.clientX, y: e.clientY, west: view.x, north: view.z, moved: false }
+        c.setPointerCapture(e.pointerId)
+      }
+      c.onpointerup = (e) => {
+        if (!drag) return
+        const yard = !drag.moved && hit(e)
+        drag = null
+        if (yard) action('inspect', { yard, view: { x: view.x, z: view.z, zoom: view.zoom } })
+      }
+      c.onpointercancel = () => (drag = null)
       c.onpointermove = (e) => {
-        if (c.hasPointerCapture(e.pointerId))
-          move(view.x - e.movementX / base / view.zoom, view.z - e.movementY / base / view.zoom)
+        if (drag && c.hasPointerCapture(e.pointerId)) {
+          const dx = e.clientX - drag.x,
+            dy = e.clientY - drag.y
+          if (Math.hypot(dx, dy) > 4) drag.moved = true
+          if (drag.moved) move(drag.west - dx / base / view.zoom, drag.north - dy / base / view.zoom)
+        }
       }
       c.addEventListener('pointermove', (e) => {
         const x = view.x + (e.offsetX - w / 2) / (base * view.zoom),
           z = view.z + (e.offsetY - h / 2) / (base * view.zoom)
+        const yard = !drag && hit(e)
+        c.style.cursor = yard ? 'pointer' : drag ? 'grabbing' : 'grab'
+        if (yard) {
+          const until = expressUntil(job, yard)
+          readout.hidden = false
+          readout.textContent =
+            yard.name +
+            (until
+              ? '  ·  Express ×2.5  ·  ' +
+                (job.bookings[yard.i] > job.clock
+                  ? 'Accept in ' + countdown(until - job.clock)
+                  : 'View offer')
+              : '  ·  View jobs')
+          return
+        }
         readout.hidden = !view.streets || x < 0 || x > width || z < 0 || z > height
         if (!readout.hidden) {
           const n = nearby(x, z)
@@ -555,13 +615,31 @@ export function interfaceUI(state, action) {
         (c.x - p.x) * Math.sin(p.a) - (c.z - p.z) * Math.cos(p.a) > 0,
     )
     html('slope', Math.round(p.elevation) + ' m &nbsp; <b>' + gradient(p.grade) + '</b>')
+    const acceptUntil = job.free && job.target ? expressUntil(job, job.target) : 0
+    const due = job.deadline || acceptUntil
+    const spare =
+      due && !state.stop && (acceptUntil || job.loaded)
+        ? due -
+          job.clock -
+          nav.seconds -
+          (job.loaded ? job.wait || (job.inBay ? 3 : handlingTime(spec(job).artic, true)) : 0)
+        : null
+    const timer = due
+      ? '<div class="express-clock">Express · ' +
+        (job.deadline ? 'Deliver' : 'Accept') +
+        ' in ' +
+        countdown(due - job.clock) +
+        (spare == null ? '' : ` · <b class="${spare < 0 ? 'short' : 'spare'}">${margin(spare)}</b>`) +
+        '</div>'
+      : ''
     let dirty = html('sound', icon(sound.muted ? 'VolumeX' : 'Volume2')) || skyChanged
     dirty =
       html(
         'job',
-        job.free
-          ? `<div class="row"><div class="icon">${icon('Truck')}</div><div><small>Driving empty</small><h1>${job.target?.name ?? 'No active job'}</h1></div></div><div id="cargo">M · Find a depot <strong>K · Jobs</strong></div><div class="bank">Day ${job.career.day} · Balance <b>${money(job.earnings)}</b></div>`
-          : `<div class="row"><div class="icon">${icon(job.loaded ? 'PackageCheck' : 'Package')}</div><div><small>${job.loaded ? 'Deliver to' : 'Pick up from'}</small><h1>${job.target.name}</h1></div></div><div id="cargo"><span>${job.cargo} &nbsp; · &nbsp; ${job.weight} t</span><strong>£${job.pay}</strong></div><div class="bank">Day ${job.career.day} · Balance <b>${money(job.earnings)}</b></div>`,
+        timer +
+          (job.free
+            ? `<div class="row"><div class="icon">${icon('Truck')}</div><div><small>Driving empty</small><h1>${job.target?.name ?? 'No active job'}</h1></div></div><div id="cargo">M · Find a depot <strong>K · Jobs</strong></div><div class="bank">Day ${job.career.day} · Balance <b>${money(job.earnings)}</b></div>`
+            : `<div class="row"><div class="icon">${icon(job.loaded ? 'PackageCheck' : 'Package')}</div><div><small>${job.loaded ? 'Deliver to' : 'Pick up from'}</small><h1>${job.target.name}</h1></div></div><div id="cargo"><span>${job.cargo} &nbsp; · &nbsp; ${job.weight} t</span><strong>£${job.pay}</strong></div><div class="bank">Day ${job.career.day} · Balance <b>${money(job.earnings)}</b></div>`),
       ) || dirty
     const [arrow, name, dist] = instruction(p, nav, job)
     dirty = html('turn', icon(arrow) + '<b>' + dist + '</b><span>' + name + '</span>') || dirty
@@ -572,7 +650,9 @@ export function interfaceUI(state, action) {
           icon('Navigation') +
           nav.road +
           '</div><span>' +
-          (job.free && !state.stop && !job.target ? '' : formatDist(nav.dist)) +
+          (nav.seconds == null
+            ? ''
+            : formatDist(nav.dist) + ' · <b>~' + duration(nav.seconds) + '</b>') +
           '</span>',
       ) || dirty
     let msg = ''

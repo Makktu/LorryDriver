@@ -1,3 +1,4 @@
+import { driveTime, duration, margin, handlingTime } from '../src/journey.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { control, roads, along, makeYards, route, liftAt } from '../src/map.js'
@@ -65,14 +66,26 @@ test('live routing can divert and restore an M6 haul without changing its quote'
     () => {},
     () => 0.1,
   )
-  job.next('M6')
+  const p = start()
+  const depot = yards.find((y) => y.name === 'Binley Exchange')
+  assert(job.leave(p))
+  ;[p.x, p.z] = depot.bay
+  const board = job.board(depot)
+  const card = board.cards.find((c) => c.to.name === 'Rugby · Brownsover')
+  assert(job.accept(p, board, card.index))
   const pay = job.pay
   const plan = () => route(...job.from.bay, job.to)
   assert.deepEqual(plan().motorways, ['M6'])
+  const clearSeconds = driveTime(plan().timing)
   setup()
+  assert(driveTime(plan().timing) > clearSeconds)
   assert.equal(plan().disruption.event.type, 'Roadworks')
   setup('Incident')
   assert.deepEqual(plan().motorways, [])
+  const diverted = job.board(depot).cards.find((c) => c.to === job.to)
+  assert.deepEqual(diverted.via, [])
+  assert.equal(diverted.pay, card.pay)
+  assert.notEqual(driveTime(diverted.timing), driveTime(card.timing))
   control.set('Clear')
   assert.equal(job.pay, pay)
   assert.deepEqual(plan().motorways, ['M6'])
@@ -111,4 +124,33 @@ test('a blocked merge stops upstream with room to resume once the gap opens', ()
   lane.planLane(c, [])
   assert.equal(lane.position(c.s + 65), 1)
   assert(trafficRules(c, away, 0, 1).stop > 0)
+})
+
+test('journey times include stops, respond to weather and weight and reach zero at the depot', () => {
+  const yard = yards[0]
+  const trip = route(...yards[6].bay, yard)
+  assert(trip.timing.moving > 0 && trip.timing.waiting > 0)
+  const dry = driveTime(trip.timing)
+  assert(dry > trip.timing.moving)
+  assert(driveTime(trip.timing, { rain: 1 }) > dry)
+  assert(driveTime(trip.timing, { fog: 1 }) > dry)
+  assert(driveTime(trip.timing, {}, 15, true) > dry)
+  assert.equal(driveTime(route(...yard.bay, yard).timing), 0)
+  assert.equal(duration(63), '1m 03s')
+  assert.equal(margin(-15), '15s short')
+  assert.equal(margin(30), '30s spare')
+  assert(handlingTime(true) > handlingTime(false))
+})
+test('express time follows the legal-speed forecast and reserves time for both artic manoeuvres', () => {
+  const job = new Dispatch(yards, () => {})
+  for (const tier of [0, 3, 4]) {
+    job.tier = tier
+    const dry = job.board(yards[1], {}).cards.find((c) => c.until)
+    const fog = job.board(yards[1], { fog: 1 }).cards.find((c) => c.until)
+    assert(fog.seconds > dry.seconds)
+    const driving = driveTime(fog.timing, { fog: 1 }, fog.weight, tier > 0)
+    const handling = tier > 0 ? 75 + 120 : 30
+    assert.equal(fog.seconds, driving + handling + Math.max(45, Math.ceil(driving * 0.12)))
+    assert.equal(handlingTime(tier > 0, true), tier > 0 ? 120 : 15)
+  }
 })

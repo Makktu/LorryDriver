@@ -1,3 +1,5 @@
+import { driveTime, duration, handlingTime, margin } from './journey.js'
+import { countdown } from './express.js'
 import { money } from './career.js'
 import { spec } from './fleet.js'
 import { formatDist } from './nav.js'
@@ -58,25 +60,44 @@ function routeSketch(canvas, from, card) {
 }
 export function jobBoard(root, state) {
   const { board, job } = state
-  const { cards, from } = board
+  const { cards, from, preview } = board
+  const timed = cards.some((c) => c.until)
+  const onSite = job.yardAt(state.p) === from && Math.abs(state.p.v) <= 0.45
+  const note = preview
+    ? 'Stop here empty to accept.'
+    : state.receipt || 'Choose a delivery or find work at another depot.'
   const truck = spec(job)
+  const slack = (seconds) => `<b class="${seconds < 0 ? 'short' : 'spare'}">${margin(seconds)}</b>`
+  const express = cards.find((c) => c.until)
+  const pending = preview && !job.free && !(job.bookings[from.i] > job.clock)
+  const approach = onSite
+    ? 'At depot'
+    : `To depot · ${formatDist(board.distance)} · ~${duration(board.travel)}`
   const options = cards
-    .map(({ to, index, metres, cargo, weight, pay, via }) => {
+    .map(({ to, index, driveMetres, cargo, weight, pay, via, until, seconds, timing }) => {
+      const metres = driveMetres
+      const driving = driveTime(timing, state.weather, weight, truck.artic)
+      const total = driving + handlingTime(truck.artic)
       const range = metres < 5000 ? 'Local' : metres < 14000 ? 'Medium' : 'Long distance'
-      return `<article>
+      return `<article class="${until ? 'express' : ''}">
  <small>${range}</small>
  <h3>${to.name.replace(to.town + ' · ', '')}</h3>
  <span>${to.town}</span>
  <canvas width="520" height="254" aria-label="Route to ${to.name}"></canvas>
- <div class="row"><b>${formatDist(metres)}</b><span>${via.join(' / ') || 'A & B roads'}</span></div>
+ <div class="row"><b>${formatDist(metres)}</b><span>${via.join(' / ') || 'Non-motorway'}</span></div>
+ <div class="row"><span>Est. drive</span><b>~${duration(driving)}</b></div>
  <div class="row"><span>${cargo}</span><b>${weight} t</b></div>
- <div class="row fee">Delivery pay<strong>${money(pay)}</strong></div>
- <button class="primary" data-key="book-${index}">Take job</button></article>`
+ ${timed ? `<div class="terms">${until ? `<b>Express · 2.5×</b><br>${pending ? 'Preview empty to start' : 'Accept in ' + countdown(until - job.clock)}<br>Deliver within ${countdown(seconds)}<br>${slack(seconds - total)} incl. handling` : 'Standard · No deadline'}</div>` : ''}
+ <div class="row fee">${until ? 'On time' : 'Delivery pay'}<strong>${money(pay)}</strong></div>
+ ${preview ? '' : `<button class="primary" data-key="book-${index}" ${until && !onSite ? 'disabled' : ''}>${until && !onSite ? 'Accept at depot' : until ? 'Take express' : 'Take job'}</button>`}</article>`
     })
     .join('')
   root.innerHTML = `<section class="panel modal jobs" role="dialog" aria-modal="true" aria-label="Job board" style="width:${Math.max(620, 48 + cards.length * 254)}px">
  <header class="row"><div><small>Job board &nbsp; / &nbsp; ${from.town}</small><h2>${from.name}</h2></div><div class="rig">${truck.name} · ${truck.capacity} t<br><strong>${money(job.earnings)}</strong></div><button data-key="escape" aria-label="Close">✕</button></header>
+ <div class="approach">${approach}${express && !onSite && !pending ? ' · Booking window · ' + slack(express.until - job.clock - board.travel) : ''}</div>
  <div class="contracts">${options}</div>
- <footer class="row"><p id="board-note" role="status">${state.receipt || 'Choose a delivery or find work at another depot.'}</p><button data-key="empty">Drive empty</button></footer></section>`
+ <footer class="row"><p id="board-note" role="status">${note}${timed ? `<br>Allow ${duration(handlingTime(truck.artic))} for handling. Late loads earn standard pay.` : ''}</p>
+ ${board.mapView ? '<button data-key="escape">Back to map</button>' : ''}
+ ${preview ? (job.free ? '<button class="primary" data-key="navigate">Route to depot</button>' : '') : '<button data-key="empty">Drive empty</button>'}</footer></section>`
   root.querySelectorAll('canvas').forEach((c, i) => routeSketch(c, from, cards[i]))
 }

@@ -50,10 +50,13 @@ try {
         notice: t.state.notice,
       }
     }, n)
+  await page.locator('.contracts button').first().click()
   console.log('initial', await step(0))
   assert.match(await page.locator('#slope').textContent(), /87 m.*%/)
   await page.keyboard.press('m')
-  await page.getByRole('button', { name: 'Next load offer' }).click()
+  await page.getByRole('button', { name: 'Job board' }).click()
+  await page.locator('.contracts button').first().click()
+  await page.keyboard.press('m')
   await page.screenshot({ path: '.checks/dispatch.jpg' })
   await page.waitForFunction(() => document.querySelector('#profile').onpointermove !== null)
   await page.locator('#profile').hover()
@@ -114,6 +117,7 @@ try {
   assert(r.paid > 0)
   assert(!r.loaded)
   console.log('delivery', r)
+  await page.locator('.contracts button').first().click()
   await page.keyboard.press('r')
   await page.keyboard.press('c')
   await step(2)

@@ -90,6 +90,9 @@ test('couple, load, reverse onto the delivery door, drop, unload and upgrade', (
   j.update(3, p)
   assert.equal(j.count, 1)
   assert(trade(j, p, 4))
+  assert(j.free && !p.trailer?.coupled)
+  ;[p.x, p.z] = j.from.pt(0, 12)
+  assert(j.accept(p, j.board(j.from), 0))
   assert(j.weight > 25)
 })
 test('trailer-only impacts stop the tractor and roll back the hitch', () => {

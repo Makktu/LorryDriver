@@ -3,7 +3,7 @@ import { trade, quote, fleet } from '../src/fleet.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { snapshot, decode, restore, maxSize } from '../src/save.js'
-import { makeYards, control } from '../src/map.js'
+import { makeYards, control, roads, along } from '../src/map.js'
 import { start, Dispatch } from '../src/sim.js'
 import { Climate } from '../src/climate.js'
 import { stations, refuel, fuelStep } from '../src/fuel.js'
@@ -222,4 +222,129 @@ test('the starter can buy either artic directly at the exact price and trade bac
     assert.equal(saved.job.tier, 0)
     assert.equal(saved.p.trailer, null)
   }
+})
+for (const artic of [false, true])
+  test('empty travel and waypoint survive a save and allow work elsewhere, artic=' + artic, () => {
+    const a = session(() => 0.3),
+      b = session(() => 0.6)
+    if (artic) {
+      a.job.earnings = 200000
+      assert(trade(a.job, a.p, 3))
+      assert(!a.p.trailer.coupled)
+    }
+    assert(a.job.leave(a.p))
+    a.job.target = a.yards[4]
+    restore(b, decode(snapshot(a), b))
+    const { p, job, yards } = b
+    assert(job.free && !job.to && !job.pay)
+    assert.equal(job.target, yards[4])
+    if (artic) assert(p.trailer && !p.trailer.coupled)
+    const board = job.board(yards[4])
+    assert(!job.accept(p, board, 0))
+    ;[p.x, p.z] = yards[4].pt(0, 12)
+    job.update(0, p)
+    assert(!job.interact(p))
+    assert(job.accept(p, board, 0))
+    assert.equal(job.target, yards[4])
+    assert(job.pay > 0 && !job.loaded && !job.free)
+    if (artic) assert(!p.trailer.coupled && job.yardAt(p.trailer) === job.from)
+  })
+test('old destination lists retain the chosen load and quote', () => {
+  const a = session(() => 0.2),
+    b = session(() => 0.7)
+  const old = JSON.parse(snapshot(a))
+  old.job.offers = a.yards.slice(1).map((y) => y.i)
+  old.job.offer = 9
+  delete old.job.offset
+  delete old.job.free
+  delete old.job.waypoint
+  const card = a.job.freight(a.job.from, a.yards[10], 9)
+  restore(b, decode(JSON.stringify(old), b))
+  assert.equal(b.job.offers.length, 5)
+  assert.equal(b.job.to.name, card.to.name)
+  assert.equal(b.job.pay, card.pay)
+  assert.equal(b.job.cargo, card.cargo)
+})
+function expressSession() {
+  const a = session(() => 0.2)
+  const { job, p, yards } = a
+  job.leave(p)
+  const board = job.board(yards[1])
+  const card = board.cards.find((c) => c.until)
+  assert(card)
+  assert(!job.accept(p, board, card.index))
+  ;[p.x, p.z] = board.from.bay
+  return { a, board, card }
+}
+test('express collection expires while travelling and cannot be reclaimed from a stale board', () => {
+  const {
+    a: { job, p },
+    board,
+    card,
+  } = expressSession()
+  job.update(card.until + 1, p)
+  assert(!job.accept(p, board, card.index))
+  assert(!job.board(board.from).cards.some((c) => c.until))
+})
+for (const late of [true, false])
+  test('express quote and delivery clock survive a portable save, late=' + late, () => {
+    const { a, board, card } = expressSession()
+    const base = a.job.freight(board.from, card.to, card.index).pay
+    assert.equal(card.pay, Math.round(base * 2.5))
+    a.job.update(5, a.p)
+    assert(a.job.accept(a.p, board, card.index))
+    assert.equal(a.job.deadline, 5 + card.seconds)
+    assert(!a.job.accept(a.p, board, card.index))
+    assert(a.job.interact(a.p))
+    a.job.update(3, a.p)
+    const b = session(() => 0.7)
+    restore(b, decode(snapshot(a), b))
+    const { job, p } = b
+    assert.equal(job.deadline - job.clock, card.seconds - 3)
+    assert.equal(job.pay, card.pay)
+    assert(!job.board(job.from).cards.some((c) => c.until))
+    ;[p.x, p.z] = job.to.bay
+    job.update(late ? card.seconds : 1, p)
+    assert.equal(job.pay, late ? base : card.pay)
+    assert(job.interact(p))
+    job.update(3, p)
+    assert.equal(job.earnings, late ? base : card.pay)
+    assert(job.free && !job.deadline)
+  })
+test('a long approach survives listing rotation, revisiting and a portable save', () => {
+  const a = session(() => 0.3),
+    b = session(() => 0.7)
+  const { job, p, yards } = a
+  job.leave(p)
+  job.target = yards[1]
+  const first = job.board(job.target, a.weather, 1200).cards.find((c) => c.until)
+  assert.equal(first.until, 1380)
+  job.update(960, p)
+  restore(b, decode(snapshot(a), b))
+  const board = b.job.board(b.job.target, b.weather, 700)
+  const next = board.cards.find((c) => c.until)
+  assert.equal(next.to.name, first.to.name)
+  assert.equal(next.until, first.until)
+  ;[b.p.x, b.p.z] = board.from.bay
+  assert(b.job.accept(b.p, board, next.index))
+  assert.equal(b.job.deadline, 960 + next.seconds)
+  assert(!b.job.board(board.from).cards.some((c) => c.until))
+})
+test('a short approach expires and cannot be restarted while the listing is still in rotation', () => {
+  const { job, p, yards } = session(() => 0.2)
+  job.leave(p)
+  const first = job.board(yards[1], {}, 60).cards.find((c) => c.until)
+  assert.equal(first.until, 105)
+  job.update(106, p)
+  assert(!job.board(yards[1], {}, 60).cards.some((c) => c.until))
+})
+
+test('legacy saves on Kenpas Highway resume on the road above the railway', () => {
+  const a = session(() => 0.25)
+  const old = JSON.parse(snapshot(a))
+  delete old.railDecks
+  const [x, z, angle] = along(roads[7257], 5)
+  Object.assign(old.truck, { x, z, a: angle, lift: 0 })
+  const b = decode(JSON.stringify(old), a)
+  assert(b.p.lift > 7)
 })

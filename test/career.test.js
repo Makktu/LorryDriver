@@ -35,6 +35,8 @@ test('delivery earnings survive midnight, the following contract and a failed jo
   advanceDay(j, weather.dayNumber)
   assert.equal(j.career.day, 2)
   assert.equal(j.career.opening, first - 50)
+  assert(j.free)
+  assert(j.accept(p, j.board(j.from), 0))
   const second = j.pay
   deliver()
   j.fail(p)

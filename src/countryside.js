@@ -1,7 +1,8 @@
+import railDecks from './rail-decks.json' with { type: 'json' }
 import { crossings } from './railway.js'
 import * as T from 'three'
 import { canvas, rng, texture } from './art.js'
-import { nearby, liftAt, along } from './map.js'
+import { nearby, liftAt, along, roads } from './map.js'
 import { size } from './stream.js'
 
 const channels = new Set(['canal', 'river', 'stream'])
@@ -185,8 +186,13 @@ function* spans(tile, points, step) {
 }
 // A tagged rail bridge owns the deck. Interpolate the approaches on both
 // sides, including across tile boundaries. At-grade crossings stay flush.
-function bridgeHeight(tile, raw, terrain) {
+const railSpans = railDecks.spans.filter(([, , over]) => over).map(([i, s]) => along(roads[i], s))
+export function bridgeHeight(tile, raw, terrain) {
   const decks = []
+  // Adjacent tracks at the same overbridge can have different way tags.
+  for (const [x, z] of railSpans)
+    if (Math.abs(x - tile.cx) < size / 2 + 110 && Math.abs(z - tile.cz) < size / 2 + 110)
+      decks.push([x, z, 0, 0, 1])
   for (const key of tile.needs) {
     const [i, j] = key.split(',').map(Number)
     for (const [k, flags, points] of raw.get(key).rural ?? []) {
