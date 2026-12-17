@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { haze } from './atmosphere.js'
 export const tau = Math.PI * 2
 export const clamp = (x, a, b) => Math.min(b, Math.max(a, x))
 export function rng(seed = 72) {
@@ -74,6 +75,8 @@ export function sky(scene) {
         cloudCover: { value: 0 },
         mist: { value: 0 },
         clock: { value: 0 },
+        hazeDir: { value: new T.Vector3(0, 1, 0) },
+        hazeLight: { value: new T.Color(0) },
       },
       side: T.BackSide,
       depthWrite: false,
@@ -81,7 +84,7 @@ export function sky(scene) {
         'varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader: `
   varying vec3 dir;
-  uniform vec3 sunDir,horizon;
+  uniform vec3 sunDir,horizon,hazeDir,hazeLight;
   uniform float day,dusk,cloudCover,mist,clock;
   float hash(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
   float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y);}
@@ -110,9 +113,13 @@ export function sky(scene) {
    col+=vec3(.09,.07,.06)*day*pow(sun,7.)*exp(-h*3.);
    float coverage=smoothstep(.57-.56*cloudCover,.71-.59*cloudCover,n);
    col=mix(col,cloud,coverage*smoothstep(.003,.117,h));
-   col=mix(col,horizon,max(1.-smoothstep(0.,.04,d.y),mist*.79));
+   float low=max(1.-smoothstep(0.,.04,d.y),mist*.79);
+   col=mix(col,horizon,low);
    gl_FragColor=vec4(col,1.);
    #include <colorspace_fragment>
+   // The same sunward glow as the fog, added after encoding as the fog is.
+   float sunward=max(0.,dot(d,hazeDir));
+   gl_FragColor.rgb+=hazeLight*${haze}*low;
   }`,
     }),
   )
@@ -168,6 +175,8 @@ export function contact(parent, w, l, x = 0, z = 0) {
 }
 
 // Overlapping sprays of leaves give each tree a broken silhouette at street level.
+// Shared by every tree; lighting.js advances the clock and sets the strength.
+export const wind = { windTime: { value: 0 }, windStrength: { value: 0.5 } }
 export function canopy() {
   const rand = rng(519)
   const map = texture(
@@ -198,6 +207,26 @@ export function canopy() {
   const mat = new T.MeshLambertMaterial({ map, side: T.DoubleSide, alphaTest: 0.46 })
   // Avoid filling the follow view with nearby leaves when the camera swings past a tree.
   mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, wind)
+    // Crowns sway about the trunk, out of step with their neighbours, with a
+    // faster flutter in the leaves. The trunk end of each clump stays put.
+    shader.vertexShader =
+      'uniform float windTime, windStrength;\n' +
+      shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `
+      vec4 mvPosition = instanceMatrix * vec4( transformed, 1.0 );
+      vec3 root = instanceMatrix[ 3 ].xyz;
+      float phase = dot( root.xz, vec2( .21, .17 ) );
+      float reach = clamp( transformed.y * .36 + .5, 0., 1. ) * length( instanceMatrix[ 1 ].xyz );
+      float gust = .55 + .45 * sin( windTime * .37 + phase * .11 );
+      vec2 sway = vec2( sin( windTime * 1.3 + phase ), cos( windTime * 1.05 + phase * 1.3 ) ) * .035 * gust;
+      sway += sin( windTime * 5.3 + dot( position, vec3( 3.1, 2.3, 2.9 ) ) + phase ) * .008;
+      mvPosition.xz += sway * reach * windStrength;
+      mvPosition = modelViewMatrix * mvPosition;
+      gl_Position = projectionMatrix * mvPosition;
+    `,
+      )
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <alphatest_fragment>',
       `

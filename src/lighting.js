@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { flat, clamp } from './art.js'
+import { flat, clamp, wind } from './art.js'
 import { wetRoad } from './road.js'
 
 const mix = (a, b, t) => new T.Color(a).lerp(new T.Color(b), t)
@@ -119,6 +119,10 @@ export function lighting(scene, world, sun, ambient, dome) {
       .normalize()
       .multiplyScalar(117)
       .add(sun.target.position)
+    u.hazeDir.value.copy(sun.position).sub(sun.target.position).normalize()
+    u.hazeLight.value.copy(sun.color).multiplyScalar(sun.intensity)
+    wind.windTime.value = elapsed
+    wind.windStrength.value = 0.55 + cloud * 0.45 + rain * 0.9
     world.ruralUniforms.rippleTime.value = elapsed
     world.ruralUniforms.skyTint.value.copy(horizon)
     world.clock.update(w.minutes, w.lamps)

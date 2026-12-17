@@ -3,6 +3,7 @@ import { forecourts } from './heritage.js'
 import * as T from 'three'
 import { liftAt, width, height } from './map.js'
 import { railCut } from './rail-level.js'
+import { fieldShader } from './atmosphere.js'
 import { size } from './stream.js'
 
 // Indexed patches use absolute vertices so adjacent batches share a texture
@@ -11,6 +12,19 @@ export function surfaceMaterials(grass, stone, asphalt, wearMap, paving) {
   const material = (color, map) => new T.MeshLambertMaterial({ color, map, side: T.DoubleSide })
   const grassMat = material(0x87a65d, grass),
     foot = material(0xb6b2a9, paving)
+  const field = fieldShader('map')
+  grassMat.onBeforeCompile = (s) => {
+    s.fragmentShader =
+      field.pars +
+      s.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+      vec2 metres=vMapUv*10.;
+      ${field.grit}
+      diffuseColor.rgb*=grit*tone;
+    `,
+      )
+  }
   const edge = material(0xeee6d6, stone),
     road = material(0x5b5e64, asphalt)
   const concrete = material(0xa4a29b, stone)

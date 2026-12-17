@@ -5,6 +5,7 @@ import * as T from 'three'
 import { canvas, rng, texture } from './art.js'
 import { nearby, liftAt, along, roads } from './map.js'
 import { size } from './stream.js'
+import { fieldShader } from './atmosphere.js'
 
 const channels = new Set(['canal', 'river', 'stream'])
 const land = new Set(['crop', 'meadow', 'orchard', 'plant_nursery', 'farmyard'])
@@ -67,6 +68,7 @@ export function groundCover(base, tile, data, uniforms) {
   m.map.flipY = false
   m.map.anisotropy = 2
   m.color.set(0xffffff)
+  const field = fieldShader('grain')
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms, {
       fieldOrigin: { value: new T.Vector2(tile.x, tile.z) },
@@ -74,13 +76,14 @@ export function groundCover(base, tile, data, uniforms) {
     })
     s.fragmentShader =
       'uniform vec2 fieldOrigin; uniform sampler2D grain; uniform float rippleTime; uniform vec3 skyTint;\n' +
+      field.pars +
       s.fragmentShader
         .replace(
           '#include <map_fragment>',
           `
        vec2 metres=vMapUv*10.;
        vec3 tint=texture2D(map,(metres-fieldOrigin+3.)/256.).rgb;
-       vec3 grit=texture2D(grain,vMapUv).rgb;
+       ${field.grit}
        float wetness=smoothstep(.015,.082,tint.b-tint.r);
        float crop=1.-smoothstep(.001,.026,tint.b-.073);
        vec2 dir=tint.g>tint.r?vec2(.8944,.4472):vec2(-.31623,.94868);
@@ -88,7 +91,7 @@ export function groundCover(base, tile, data, uniforms) {
        float alias=1.-smoothstep(.14,.65,fwidth(row));
        float tracks=abs(abs(fract(row/19.)-.5)*19.-1.);
        float lines=.085*sin(row*10.)*alias-.23*(1.-smoothstep(.12,.32+fwidth(row),tracks));
-       diffuseColor.rgb=tint*mix(grit,vec3(.85),wetness)*(1.+crop*lines);
+       diffuseColor.rgb=tint*mix(grit*tone,vec3(.85),wetness)*(1.+crop*lines);
      `,
         )
         .replace(

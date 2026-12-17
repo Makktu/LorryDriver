@@ -34,6 +34,8 @@ const renderer = new T.WebGLRenderer({
   alpha: false,
   powerPreference: 'high-performance',
 })
+// Roll off sunlit highlights instead of clipping them, keeping the palette.
+renderer.toneMapping = T.NeutralToneMapping
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
 const scene = new T.Scene(),
