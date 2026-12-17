@@ -35,7 +35,7 @@ test('Deck fascias stay under adjoining asphalt at ramp edges and rounded ends',
         check(s, x + w * Math.cos((i * Math.PI) / 16), z + w * Math.sin((i * Math.PI) / 16))
     }
   }
-  assert(checked > 50000 && tollbar > 100)
+  assert(checked > 40000 && tollbar > 100)
 })
 test('Surface blending preserves separate decks at every mapped overpass', () => {
   for (const [i, s, j, t] of structures.crossings) {

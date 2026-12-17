@@ -99,7 +99,10 @@ function raise(p, y) {
 for (const h of hits) {
   if (h.grade || h.deck) continue
   const p = near(h.r, h.s)
-  raise(p, p.base + 7.65)
+  // Measure the clearance from the railway itself. Bare-earth LiDAR drops
+  // through the deck to the track, while the road's ground correction may
+  // already carry the carriageway across at its real height.
+  raise(p, terrain.survey(h.x, h.z) + 7.65)
 }
 for (let pass = 0; queue.length; pass++) {
   if (pass > 10) throw Error('Inconsistent rail levels')

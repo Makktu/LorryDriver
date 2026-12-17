@@ -2,6 +2,7 @@ import { deckPoint, deckRoads } from './decks.js'
 import { forecourts } from './heritage.js'
 import * as T from 'three'
 import { liftAt, width, height } from './map.js'
+import { railCut } from './rail-level.js'
 import { size } from './stream.js'
 
 // Indexed patches use absolute vertices so adjacent batches share a texture
@@ -42,7 +43,9 @@ export function* surfaces(
   }
   const clamp = (x, max) => Math.max(-104, Math.min(max + 104, x))
   function point(b, x, z, lift, u = 0.5) {
-    const level = terrain.height(clamp(x, width), clamp(z, height))
+    let level = terrain.height(clamp(x, width), clamp(z, height))
+    // Only the grass opens for the railway. Road decks stay where they are.
+    if (b === grass) level = Math.min(level, railCut(x, z))
     b.pos.push(x, level + lift, z)
     const repeat = b.mat === grassMat ? 10 : b.mat === foot ? 4 : 6
     b.uv.push(x / repeat, z / repeat)

@@ -242,6 +242,7 @@ node scripts/forecourts.js
 node scripts/profiles.js
 .checks/map-tools/bin/python scripts/structures.py .checks/west-midlands.osm.pbf .checks/warwickshire.pbf .checks/leics.pbf
 node scripts/rail-decks.js
+node scripts/rail-levels.js
 npm test
 npm run build
 ```
@@ -270,7 +271,9 @@ Run `node scripts/traverse.js --regional` to stream a five-stop loop through all
 
 The [structure builder](./scripts/structures.py) compares the mapped layers at 200 crossings within the imported driving network. It samples the packed terrain at intervals of at most three metres and fits the upper surface above the lower one. Heights propagate along connected roads, including slip roads, and taper back to ground. Profiles use the section order in the matching road graph. Regenerate [structures.json](./src/structures.json) whenever the graph or terrain changes. This file includes derived OpenStreetMap road classes and building passages, under the same ODbL terms as the map.
 
-The [rail bridge builder](./scripts/rail-decks.js) intersects the road network with streamed railway geometry. Mapped barrier crossings remain at grade. Tagged rail bridges and adjacent tracks go above the road. Other tracks pass below a road deck, including both carriageways of the A45 Kenpas Highway. These clearances are estimated for the simulation.
+The [rail bridge builder](./scripts/rail-decks.js) intersects the road network with streamed railway geometry. Mapped barrier crossings remain at grade. Tagged rail bridges and adjacent tracks go above the road. Other tracks pass below a road deck, including both carriageways of the A45 Kenpas Highway. These clearances are estimated for the simulation. Road decks over the railway take their clearance from the surveyed track bed beneath, not from the ground correction that already carries the carriageway across.
+
+The [rail level builder](./scripts/rail-levels.js) engineers a vertical profile for each service line every 5 m, written to [rail-levels.json](./src/rail-levels.json). It starts from the median surveyed ground across the formation, spans the LiDAR holes under rail bridges, smooths the result and limits it to a 2.5% gradient. It keeps 6.2 m of headroom over roads beneath and 6.6 m of cover under road decks, and meets level crossings at road height. Trains and track use this level, and the grass opens into a cutting wherever the formation is below the ground, including beneath road bridges. Sidings off the service lines keep the local estimate. Rerun it after rail-decks.js.
 
 The lorry and traffic sample the selected surface at the axles. Navigation, recovery, lighting, collision and the chase camera account for the deck offset. Supports and railings are procedural. The lower road at a tunnel crossing follows the ground model and the upper road is raised. These heights, grades and spans are estimates for driving. The model covers road-over-road crossings, excluding independent railway bridges and tunnels without an intersecting drivable road.
 

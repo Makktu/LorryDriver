@@ -346,5 +346,7 @@ test('legacy saves on Kenpas Highway resume on the road above the railway', () =
   const [x, z, angle] = along(roads[7257], 5)
   Object.assign(old.truck, { x, z, a: angle, lift: 0 })
   const b = decode(JSON.stringify(old), a)
-  assert(b.p.lift > 7)
+  // The deck carries the A45 about 8 m over the track bed, 4.6 m of it above
+  // the corrected ground on the approach.
+  assert(b.p.lift > 4)
 })

@@ -1,5 +1,6 @@
 import railDecks from './rail-decks.json' with { type: 'json' }
 import { crossings } from './railway.js'
+import { railLevel } from './rail-level.js'
 import * as T from 'three'
 import { canvas, rng, texture } from './art.js'
 import { nearby, liftAt, along, roads } from './map.js'
@@ -207,7 +208,9 @@ export function bridgeHeight(tile, raw, terrain) {
       }
     }
   }
-  return (x, z) => {
+  // Service lines follow their engineered profile. Sidings and yards off
+  // those lines keep the local estimate, blended across a few metres.
+  const estimate = (x, z) => {
     let d = 95 ** 2
     for (const [a, b, dx, dz, len] of decks) {
       const t = Math.max(0, Math.min(1, ((x - a) * dx + (z - b) * dz) / len))
@@ -228,6 +231,14 @@ export function bridgeHeight(tile, raw, terrain) {
       }
     }
     return height
+  }
+  return (x, z) => {
+    const line = railLevel(x, z)
+    if (!line || line.d > 12) return estimate(x, z)
+    const lift = line.y - terrain.height(x, z)
+    if (line.d < 6) return lift
+    const f = (12 - line.d) / 6
+    return lift * f * f * (3 - 2 * f) + estimate(x, z) * (1 - f * f * (3 - 2 * f))
   }
 }
 
@@ -258,7 +269,8 @@ export function* countryside(tile, raw, terrain, { frame, solid, inYard, built }
         const { box, pt } = frame(x, z, a, height)
         const road = nearby(x, z)
         const over = lift(x, z),
-          deck = over > 5.8,
+          line = railLevel(x, z),
+          deck = line && line.d < 6 ? line.bridge : over > 5.8,
           close = road.r && road.d < road.r.w + 4
         const crossing = close && over < 0.6 && liftAt(road.r, road.s) < 0.6
         if (!crossing) box(0, -0.13, 0, length, 0.46, 3.65, 0xffffff, 'ballast', 0, angle)
