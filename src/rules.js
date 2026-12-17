@@ -1,7 +1,7 @@
 import { indexCircles, circulatingConflict, setback, miniSetback, nodeDistance } from './roundabouts.js'
 import { crossings } from './railway.js'
 import data from './rules.json' with { type: 'json' }
-import { roads, graph, along, wrap, liftAt } from './map.js'
+import { roads, graph, along, wrap, liftAt, P } from './map.js'
 
 const nodes = new Map(data.nodes.map((n) => [n[0] + ',' + n[1], n]))
 const tags = (r) => data.ways[r.id] ?? {}
@@ -10,7 +10,23 @@ const speed = (s) => (s?.endsWith(' mph') ? parseInt(s) : s ? 5 * Math.round(Num
 
 export const mph = 0.44704
 export const truckLimit = (r, rev) => Math.min(r.limits[+rev], r.oneway ? 60 : 50)
+// A push-button crossing rests on green. Some cycles someone presses the
+// button: amber, a red for the crossing, then flashing amber on a pelican
+// or red + amber on a puffin or toucan. A pure function of time keeps
+// traffic, lamps and the player's red-light check in step after a reload.
+const press = 75
+export function crossingState(type, seed, time) {
+  const shifted = time + seed * press
+  const cycle = Math.floor(shifted / press)
+  const pressed = (Math.sin(cycle * 12.9898 + seed * 7853.1) * 43758.5453) % 1
+  const u = shifted - cycle * press
+  if (Math.abs(pressed) > 0.5 || u >= 18) return 'green'
+  if (u < 3) return 'amber'
+  if (u < 12) return 'red'
+  return type === 'pelican' ? 'flash' : u < 14 ? 'ready' : 'green'
+}
 export function signalState(control, time) {
+  if (control.crossing) return crossingState(control.crossing, control.seed, time)
   const phase = (time + control.offset + control.axis * 24) % 48
   return phase < 17 ? 'green' : phase < 20 ? 'amber' : phase < 46 ? 'red' : 'ready'
 }
@@ -94,9 +110,10 @@ for (const r of roads) {
     for (const [i, p] of r.points.entries()) {
       const tag = atNode(p)
       if (!tag) continue
-      const [x, z, kind, dir] = tag
+      const [x, z, kind, dir, use] = tag
       const at = r.parts[i]?.s ?? r.len
-      if ((rev ? at === r.len : at === 0) || kind === 'mini_roundabout') continue
+      // Fire and ambulance station signals are dark unless an appliance is leaving.
+      if ((rev ? at === r.len : at === 0) || kind === 'mini_roundabout' || use === 'emergency') continue
       if (
         (dir === 'forward' || dir === 'backward') &&
         (dir === 'backward') !== (rev !== (tags(r).oneway === '-1'))
@@ -130,6 +147,9 @@ for (const r of roads) {
           axis: Math.abs(Math.cos(a - group.a)) < 0.68 ? 1 : 0,
           group,
           gap,
+          use,
+          x,
+          z,
         })
       } else if (kind === 'zebra') add('zebra', s, { at })
       else add(kind, s)
@@ -225,6 +245,25 @@ function junctionSignals() {
   }
 }
 junctionSignals()
+
+// Heads that no junction claimed are push-button crossings. Most are tagged
+// as such. Untagged ones well clear of any junction are almost always
+// crossings too. Heads beside a junction's own stop line keep its timing.
+const junctionPoints = Object.keys(graph)
+  .filter((id) => graph[id].length >= 3)
+  .map((id) => P[id])
+for (const r of roads)
+  for (const c of r.controls) {
+    if (c.kind !== 'signal' || c.nodes) continue
+    const beside = r.controls.some(
+      (b) => b.kind === 'signal' && b.nodes && b.rev === c.rev && Math.abs(b.s - c.s) < 18,
+    )
+    const clear = junctionPoints.every(([x, z]) => Math.hypot(x - c.x, z - c.z) > 30)
+    if (beside || (!c.use && !clear)) continue
+    c.crossing = c.use || 'crossing'
+    // Both directions share one set of buttons.
+    c.seed = c.group.seed ??= (Math.abs(Math.sin(c.group.x * 0.173 + c.group.z * 0.311)) * 977) % 1
+  }
 
 // A mapped crossing and its approach heads often describe the same stop.
 for (const r of roads) {
@@ -332,7 +371,7 @@ export function trafficRules(c, p, time, grip) {
         e.kind === 'signal' &&
         e.t > node.t &&
         e.t - node.t < 2 * c.d + 6 &&
-        signalState(e, time) !== 'green',
+        !['green', 'flash'].includes(signalState(e, time)),
     )
     if (shortRed || exitBlocked(c, exit, p)) {
       stop = Math.min(stop, node.delta - c.d - 8)
@@ -409,6 +448,8 @@ export function trafficRules(c, p, time, grip) {
     } else if (e.kind === 'signal') {
       const light = signalState(e, time)
       if (
+        // Flashing amber: nobody is on the crossing, so carry on.
+        light === 'flash' ||
         (light === 'green' && (gap > 22 || !exitBlocked(c, e, p))) ||
         (light === 'amber' && gap < c.v * 0.25 + (c.v * c.v) / (7 * grip))
       )
@@ -434,8 +475,9 @@ export function trafficRules(c, p, time, grip) {
           b.lane &&
           b.still != null &&
           time - b.still > 1.5 &&
-          c.still != null &&
-          time - c.still > 1.5
+          // A negotiated move has already checked its path against
+          // stationary bodies and clears the leader's standstill timer.
+          ((c.still != null && time - c.still > 1.5) || c.move?.lead === c)
         )
           return false
         if (Math.abs((b.lift ?? 0) - (c.lift ?? 0)) > 3.8) return false

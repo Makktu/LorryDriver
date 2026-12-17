@@ -111,3 +111,32 @@ test('green approach waits for exit space and releases when the queue moves', ()
   tail.v = 5
   assert.equal(trafficRules(c, {}, t, 1).stop, Infinity)
 })
+
+test('standalone lights are push-button crossings that rest on green, and emergency signals are dark', () => {
+  const heads = roads.flatMap((r) => r.controls.filter((c) => c.kind === 'signal'))
+  const crossings = heads.filter((c) => c.crossing)
+  assert(crossings.length > 600, 'standalone crossings found: ' + crossings.length)
+  // Junction heads keep the fixed cycle.
+  assert(heads.some((c) => c.nodes && !c.crossing))
+  assert(!heads.some((c) => c.use === 'emergency'))
+  for (const c of crossings.slice(0, 200)) {
+    let green = 0
+    const seen = new Set()
+    for (let t = 0; t < 1500; t++) {
+      const light = signalState(c, t)
+      seen.add(light)
+      if (light === 'green') green++
+    }
+    assert(green > 1500 * 0.75, 'mostly green')
+    assert(seen.has('red'), 'the button is pressed now and then')
+    assert(!seen.has(c.crossing === 'pelican' ? 'ready' : 'flash'))
+  }
+  // Both directions at one crossing change together.
+  const pair = crossings.find((c) =>
+    crossings.some((b) => b !== c && b.r === c.r && b.rev !== c.rev && Math.abs(b.s - c.s) < 12),
+  )
+  const other = crossings.find(
+    (b) => b !== pair && b.r === pair.r && b.rev !== pair.rev && Math.abs(b.s - pair.s) < 12,
+  )
+  for (let t = 0; t < 600; t += 0.5) assert.equal(signalState(pair, t), signalState(other, t))
+})

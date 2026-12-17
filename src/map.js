@@ -471,7 +471,7 @@ export function route(x, z, yard, heading, level, live = true) {
     if (live && rd.control) waiting += delay(rd, u, v)
     for (const c of rd.controls ?? []) {
       if (c.rev !== rev || (c.s - u) * d <= 0 || (v - c.s) * d < 0) continue
-      if (c.kind === 'signal') waiting += 10
+      if (c.kind === 'signal') waiting += c.crossing ? 2 : 10
       else if (c.kind === 'give_way') waiting += c.circle ? 5 : 3
       else if (c.kind === 'stop') waiting += 6
     }

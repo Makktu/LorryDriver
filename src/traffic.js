@@ -259,23 +259,43 @@ function drivingConditions({ wet = 0, rain = 0, fog = 0 } = {}) {
 // At walking pace a long body can need a few inches more clearance on
 // the outside of a bend. Move towards the nearside and blend back only
 // once the tail has passed. Never displace the vehicle on the spot.
-function poseAt(c,d){
- const q=c.lane.sample((c.s+d)%c.length)
- const shift=c.edge??0
- if(shift>0){
-   q.x-=shift*Math.cos(q.a)
-   q.z-=shift*Math.sin(q.a)
- }
- return {...q,w:c.w,d:c.d}
+function poseAt(c, d) {
+  // Only the fixed circuits wrap. Journeys are open-ended.
+  const at = (t) => (c.length < 1e8 ? (t + c.length) % c.length : t),
+    s = c.s + d,
+    q = c.lane.sample(s % c.length)
+  // Both axles follow the lane and the body lies along the line between
+  // them. Heading from the tangent at the centre alone pivots the whole
+  // body about its roof at a tight right-angle turn.
+  const axle = c.d * 0.58,
+    rear = c.lane.sample(at(s - axle)),
+    front = c.lane.sample(at(s + axle))
+  q.x = (rear.x + front.x) / 2
+  q.z = (rear.z + front.z) / 2
+  q.a = Math.atan2(front.x - rear.x, rear.z - front.z)
+  const shift = c.edge ?? 0
+  if (shift > 0) {
+    q.x -= shift * Math.cos(q.a)
+    q.z -= shift * Math.sin(q.a)
+  }
+  return { ...q, w: c.w, d: c.d }
 }
-function squeeze(c,clock){
- if(c.slow!=null&&clock-c.slow>5&&!c.rules.road?.oneway&&c.near.some(b=>{
-   if(b.v>.4||Math.cos(b.a-c.a)>-.1)return false
-   const side=(b.x-c.x)*Math.cos(c.a)+(b.z-c.z)*Math.sin(c.a)
-   return side>1 && (overlaps(c,b,.5)||overlaps(poseAt(c,1),b,.35))
- })){
-   c.edgeUntil=c.s+2*c.d+4
- }
+function squeeze(c, clock) {
+  if (
+    c.slow != null &&
+    clock - c.slow > 5 &&
+    !c.rules.road?.oneway &&
+    c.near.some((b) => {
+      if (b.v > 0.4 || Math.cos(b.a - c.a) > -0.1) return false
+      const side = (b.x - c.x) * Math.cos(c.a) + (b.z - c.z) * Math.sin(c.a)
+      return side > 1 && (overlaps(c, b, 0.5) || overlaps(poseAt(c, 1), b, 0.35))
+    })
+  ) {
+    c.edgeUntil = c.s + 2 * c.d + 4
+    // A pinch that persists, typically two long bodies meeting on a bend,
+    // needs a little more room than the ordinary walking-pace allowance.
+    c.edgeWant = clock - c.slow > 14 ? 0.6 : 0.28
+  }
 }
 
 // A bus can need space beyond its own junction, including part of the
@@ -285,10 +305,11 @@ function negotiate(cars, clock, p, people) {
   const waiting = []
   for (const c of cars) {
     if (c.idle) continue
-    if(c.v>3||c.rules.road?.motor||c.node?.circulating||c.node?.mini||c.node?.entering)c.slow=null
+    if (c.v > 3 || c.rules.road?.motor || c.node?.circulating || c.node?.mini || c.node?.entering)
+      c.slow = null
     else {
-      c.slow??=clock
-      if(c.v<.3)squeeze(c,clock)
+      c.slow ??= clock
+      if (c.v < 0.3) squeeze(c, clock)
     }
     if (
       c.move &&
@@ -318,7 +339,7 @@ function negotiate(cars, clock, p, people) {
   if (!waiting.length) return
   const outside = [p, ...people]
   if (p.trailer) outside.push(p.trailer)
-  const pose=poseAt
+  const pose = poseAt
   // Prefer the driver already in the junction. Never move a queue
   // through a red light, a closed crossing or an occupied exit.
   const score = (c) => (c.node?.owner === c.id ? -40 : 0) + (c.node?.delta ?? 20)
@@ -332,7 +353,8 @@ function negotiate(cars, clock, p, people) {
     if (!peers.some((b) => b.still != null && clock - b.still > 1)) continue
     // At a staggered junction clearing the first conflict can be a
     // prerequisite for the second. Try a shorter manoeuvre in that case.
-    for (const span of [9 + c.d, 6, 3]) {
+    // A long enough first attempt to carry a long body through a turn.
+    for (const span of [20 + c.d, 6, 3]) {
       if (span < 9 + c.d && clock - c.still < 6) break
       const path = []
       const reach = Math.min(span, c.rules.stop)
@@ -348,10 +370,15 @@ function negotiate(cars, clock, p, people) {
           b.still == null ||
           clock - b.still < 1 ||
           (Math.cos(c.a - b.a) > 0.8 && (b.x - c.x) * Math.sin(c.a) - (b.z - c.z) * Math.cos(c.a) > 0) ||
-          foulsCrossing(b, b.d + 1)
+          foulsCrossing(b, b.d + 1) ||
+          // Never push a driver that is already leaving back into the
+          // junction this one is waiting to enter. That only trades places.
+          (b.node?.id === c.node?.id && b.node.delta < -b.d && c.node.delta > 0)
         )
           return false
-        // Back along already travelled road only, with room behind.
+        // Back along already travelled road only, with room behind. A
+        // neighbour already alongside only needs the physical clearance.
+        const alongside = new Set(b.near.filter((o) => overlaps(b, o, 0.45)))
         for (let d = 0.4; d <= Math.min(12, b.s); d += 0.4) {
           const q = pose(b, -d)
           if (
@@ -366,7 +393,7 @@ function negotiate(cars, clock, p, people) {
           if (
             swept.some((o) => overlaps(q, o, 0.16)) ||
             outside.some((o) => overlaps(q, o, 0.65)) ||
-            b.near.some((o) => overlaps(q, o, o === c ? 0.11 : 0.45))
+            b.near.some((o) => overlaps(q, o, o === c || alongside.has(o) ? 0.11 : 0.2))
           )
             return false
           if (!fouls(q)) {
@@ -469,13 +496,13 @@ function safeSpeed(c, near, p, people, conditions) {
   const horizon = 8 + extraGap + c.v * 1.25 + (c.v * c.v) / (8 * grip)
   if (obstacles.length)
     for (let d = 0; d < Math.min(clearance + 2 + extraGap, horizon); d += 1.15) {
-      const q=poseAt(c,d)
+      const q = poseAt(c, d)
       const t = clamp(d / Math.max(3, c.v), 0, 2.2)
       for (const b of obstacles) {
         // Opposing traffic passing a long vehicle at a narrow exit can
         // creep past with less side clearance. Keep the hard body check.
         const passing = b.lane && Math.cos(q.a - b.a) < -0.8 && c.v < 3 && b.v < 3
-        const tight = (passing || (c.move?.lead === c && b.move === c.move)) && b.v < 0.4 && c.v < 2.5
+        const tight = c.move?.lead === c && b.move === c.move && b.v < 0.4 && c.v < 2.5
         const gap = b.walker ? 0.52 : tight ? 0.11 : passing ? 0.14 : 0.38
         if (overlaps(q, b, gap)) {
           clearance = Math.min(clearance, Math.max(0, d - (tight ? 0.65 : 1.8 + extraGap)))
@@ -625,7 +652,12 @@ export function createTraffic(terrain) {
         if (!c) continue
       }
       Object.assign(c, q, {
-        slow:null,edge:0,edgeUntil:0,move: null,
+        slow: null,
+        edge: 0,
+        edgeUntil: 0,
+        edgeWant: 0.28,
+        mark: null,
+        move: null,
         still: null,
         retry: 0,
         flashUntil: 0,
@@ -641,6 +673,24 @@ export function createTraffic(terrain) {
       })
       break
     }
+  }
+  // Last resort for a gridlock negotiation cannot untangle, such as long
+  // vehicles interlocked on a bend. Once the player is well away, quietly
+  // retire anything that has made no progress for 90 seconds. Signals and
+  // level crossings can legitimately hold traffic for that long.
+  function stranded(c, p) {
+    if (c.mark == null || Math.abs(c.s - c.mark) > 3) {
+      c.mark = c.s
+      c.markAt = clock
+      return false
+    }
+    return (
+      clock - c.markAt > 90 &&
+      Math.hypot(c.x - p.x, c.z - p.z) > 200 &&
+      !c.lane.events.some(
+        (e) => (e.kind === 'signal' || e.kind === 'barrier') && e.t > c.s && e.t - c.s < 50,
+      )
+    )
   }
   const owners = new Map()
   let clock = 0,
@@ -681,6 +731,13 @@ export function createTraffic(terrain) {
       reserve(cars, owners, clock)
       negotiate(cars, clock, p, people)
       for (const c of cars) {
+        if (!c.idle && stranded(c, p)) {
+          c.x = -1000 - 30 * c.id
+          c.z = -1000
+          c.idle = true
+          c.v = 0
+          c.move = null
+        }
         if (c.idle) {
           c.target = 0
           continue
@@ -714,11 +771,24 @@ export function createTraffic(terrain) {
       const travel = back ? -Math.min(dt * 1.25, c.back) : Math.min(dt * v, c.rules.stop)
       if (!back) c.rules.stop -= travel
       const s = (c.s + travel) % c.length,
-        pose = poseAt(c,travel)
-      const desired=c.edgeUntil>c.s?.28:0
-      const change=clamp(desired-(c.edge??0),-dt*.14,dt*.16)
-      pose.x-=change*Math.cos(pose.a)
-      pose.z-=change*Math.sin(pose.a)
+        pose = poseAt(c, travel)
+      const desired = c.edgeUntil > c.s ? (c.edgeWant ?? 0.28) : 0
+      let change = clamp(desired - (c.edge ?? 0), -dt * 0.14, dt * 0.16)
+      // Keep the nearside offset while blending back would close on
+      // anything still alongside, such as a bus that has just been passed.
+      if (
+        change < 0 &&
+        c.near.some((b) =>
+          overlaps(
+            { ...pose, x: pose.x - change * Math.cos(pose.a), z: pose.z - change * Math.sin(pose.a) },
+            b,
+            0.4,
+          ),
+        )
+      )
+        change = 0
+      pose.x -= change * Math.cos(pose.a)
+      pose.z -= change * Math.sin(pose.a)
       const blocked =
         overlaps(pose, p, 0.12) ||
         (p.trailer && overlaps(pose, p.trailer, 0.12)) ||
@@ -729,7 +799,7 @@ export function createTraffic(terrain) {
       if (!blocked) {
         Object.assign(c, pose)
         if (back) c.back += travel
-        c.edge=(c.edge??0)+change
+        c.edge = (c.edge ?? 0) + change
         c.s = s
       }
       const normal =
@@ -750,7 +820,9 @@ export function createTraffic(terrain) {
       c.x = -1000 - 30 * c.id
       c.z = -1000
       c.v = 0
-      c.slow=null;c.edge=c.edgeUntil=0
+      c.slow = c.mark = null
+      c.edge = c.edgeUntil = 0
+      c.edgeWant = 0.28
       c.move = c.still = null
       c.retry = 0
       c.stoppedAt = null

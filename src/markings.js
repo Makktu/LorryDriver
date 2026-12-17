@@ -271,7 +271,7 @@ export function signalHeads(scene, heads) {
       const phase = signalState(c, time)
       const on = [
         phase === 'red' || phase === 'ready',
-        phase === 'amber' || phase === 'ready',
+        phase === 'amber' || phase === 'ready' || (phase === 'flash' && previous % 2 === 0),
         phase === 'green',
       ]
       for (let k = 0; k < 3; k++)

@@ -264,15 +264,34 @@ export function journey(road, start, reverse, random) {
     cache.set(i, result)
     return result
   }
+  // The mapped lanes meet at a point where streets join at right angles.
+  // Round those corners off over a longer stretch so vehicles take a
+  // drivable radius instead of swinging about their centre.
+  function reach(s) {
+    let h = 6
+    for (const n of nodes) {
+      const d = Math.abs(n.t - s)
+      if (d > 16 || n.mini || n.entering || n.circulating || Math.abs(n.turn) < 0.9) continue
+      h = Math.max(h, 6 + 5 * (1 - d / 16) * Math.min(1, (Math.abs(n.turn) - 0.9) / 0.6))
+    }
+    return h
+  }
   function sample(s) {
     const i = Math.floor(s)
+    extend(i + 40)
+    const h = partAt(s).r.motor ? 6 : reach(s)
     let x = 0,
       z = 0,
       dx = 0,
-      dz = 0
-    for (let j = i - 5; j <= i + 6; j++) {
+      dz = 0,
+      total = 0
+    for (let j = i - Math.ceil(h) + 1; j <= i + Math.ceil(h); j++) {
+      const w = Math.max(0, h - Math.abs(j - s))
+      if (w) total += w
+    }
+    for (let j = i - Math.ceil(h) + 1; j <= i + Math.ceil(h); j++) {
       const q = raw(j),
-        w = Math.max(0, 6 - Math.abs(j - s)) / 36
+        w = Math.max(0, h - Math.abs(j - s)) / total
       x += w * q.x
       z += w * q.z
       dx += w * (raw(j + 1).x - q.x)

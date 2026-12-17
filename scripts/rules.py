@@ -17,9 +17,17 @@ class Rules(osmium.SimpleHandler):
             elif t.get('crossing')=='zebra' or t.get('crossing_ref')=='zebra':kind='zebra'
             else:return
         if kind not in ('traffic_signals','mini_roundabout','give_way','stop','zebra'):return
+        # Keep what a signal guards: a junction, a push-button crossing (and
+        # its type, for pelican flashing amber) or an emergency access.
+        use=''
+        if kind=='traffic_signals':
+            ref=t.get('crossing_ref','')
+            if t.get('traffic_signals')=='emergency':use='emergency'
+            elif t.get('highway')=='crossing' or t.get('crossing','no')!='no' or t.get('traffic_signals') in ('pedestrian_crossing','crossing') or ref:
+                use=ref if ref in ('pelican','puffin','toucan','pegasus') else 'crossing'
         x,y=grid.transform(n.location.lon,n.location.lat)
         p=(round(x-m['origin'][0],2),round(m['origin'][1]-y,2))
-        if p in points:nodes.append([*p,kind,t.get('traffic_signals:direction',t.get('direction',''))])
+        if p in points:nodes.append([*p,kind,t.get('traffic_signals:direction',t.get('direction',''))]+([use] if use else []))
     def way(self,w):
         if w.id not in ways:return
         t=w.tags
@@ -28,5 +36,5 @@ class Rules(osmium.SimpleHandler):
         if attrs:attributes[w.id]=attrs
 for source in reversed(sys.argv[1:]): Rules().apply_file(source)
 nodes=list(dict.fromkeys(tuple(n) for n in nodes))
-print(Counter(n[2] for n in nodes),len(attributes))
+print(Counter(n[2] for n in nodes),Counter(n[4] for n in nodes if len(n)>4),len(attributes))
 json.dump(dict(ways=attributes,nodes=nodes),open('src/rules.json','w'),separators=(',',':'))

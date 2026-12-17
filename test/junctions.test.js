@@ -69,3 +69,23 @@ test('mixed traffic clears tight turns, forks and short links between successive
   assert.equal(result.contacts, 0)
   assert.equal(result.failed, 0)
 })
+
+test('long vehicles interlocked at closely spaced junctions back out, pass or hold the kerb until clear', () => {
+  // Replays of stand-offs found by the map-wide sweep: three-way cycles
+  // where a retreat runs alongside a third vehicle, a bus sliding back off
+  // the kerb into the one it has just passed, lorries creeping together on
+  // a bend, two drivers trading places through a junction, and a
+  // negotiated move re-arming the give-way it was meant to clear.
+  const cases = [
+    [0, ['687541479', '2280550318', '849102977', '1629799245']],
+    [1, ['300104771', '13664763197']],
+    [2, ['705211653', '801279477', '941295448', '2294646626']],
+    [3, ['2109366274', '6338226683']],
+  ]
+  for (const [seed, ids] of cases) {
+    const result = stressJunctions(ids, seed)
+    assert.equal(result.sites, ids.length)
+    assert.equal(result.contacts, 0, 'seed ' + seed)
+    assert.equal(result.failed, 0, 'seed ' + seed)
+  }
+})

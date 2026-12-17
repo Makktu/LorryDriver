@@ -719,7 +719,9 @@ export function interfaceUI(state, action) {
           ? 'Red + amber'
           : p.signal.light === 'amber'
             ? 'Amber'
-            : 'Red light') +
+            : p.signal.light === 'flash'
+              ? 'Flashing amber'
+              : 'Red light') +
         ' · ' +
         Math.round(p.signal.gap) +
         ' m'
