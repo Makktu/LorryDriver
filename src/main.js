@@ -17,7 +17,7 @@ import { sky, clamp } from './art.js'
 import { buildWorld } from './world.js'
 import { truck, traffic, semiTrailer } from './vehicles.js'
 import { control, matchRoad, locality, localRoads, liftAt, makeYards, wrap, route } from './map.js'
-import { start, drive, resetTruck, Dispatch } from './sim.js'
+import { start, drive, resetTruck, Dispatch, wheelAngle } from './sim.js'
 import { Sound } from './audio.js'
 import { bind, interfaceUI } from './ui.js'
 import { createCab } from './cab.js'
@@ -687,7 +687,17 @@ function draw(dt) {
 
   lorry.root.position.set(p.x, pose.y + 0.015, p.z)
   lorry.root.rotation.set(pose.pitch, -p.a, pose.roll, 'YXZ')
-  lorry.update(dt, p.v, p.sideLoad / 3, p.acc, p.brake, p.blink, p.lights, weather.sweep)
+  lorry.update(
+    dt,
+    p.v,
+    p.sideLoad / 3,
+    p.acc,
+    p.brake,
+    p.blink,
+    p.lights,
+    weather.sweep,
+    wheelAngle(p.steer, Math.abs(p.v)),
+  )
   const t = p.trailer
   if (t && !trailerMesh) {
     trailerMesh = semiTrailer()

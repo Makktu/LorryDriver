@@ -110,6 +110,7 @@ export function truck(model = fleet[0]) {
   const brake = new T.MeshBasicMaterial({ color: 0xc62222 }),
     indicators = [],
     tyres = [],
+    steered = [],
     beams = []
   contact(root, 4.8, 12 + extra)
   body.position.z = -extra / 2
@@ -194,15 +195,26 @@ export function truck(model = fleet[0]) {
     for (let i = 0; i < 6; i++)
       box(s * 1.285, 1.12, i * (1.035 + extra / 5) - 1.55, 0.035, 0.085, 0.165, 0xff971d)
     for (const z of model.axles) {
-      wheel(s * 1.032, 0.538, z, 0.537, 0.408, black)
-      wheel(s * 1.235, 0.538, z, 0.424, 0.022, 0x23272b)
-      wheel(s * 1.248, 0.538, z, 0.324, 0.023, chrome)
-      wheel(s * 1.266, 0.538, z, 0.245, 0.044, 0x52606b)
-      wheel(s * 1.286, 0.538, z, 0.146, 0.08, chrome)
+      // Steered axles (both front axles on the eight-wheeler) turn about a
+      // kingpin at the tyre centre; the rest stay fixed to the chassis.
+      const steers = z < -0.8,
+        hub = steers ? new T.Group() : body,
+        [ox, oy, oz] = steers ? [s * 1.032, 0.538, z] : [0, 0, 0],
+        part = steers ? builders(hub).wheel : wheel
+      if (steers) {
+        hub.position.set(ox, oy, oz)
+        body.add(hub)
+        steered.push({ hub, s, z })
+      }
+      part(s * 1.032 - ox, 0.538 - oy, z - oz, 0.537, 0.408, black)
+      part(s * 1.235 - ox, 0.538 - oy, z - oz, 0.424, 0.022, 0x23272b)
+      part(s * 1.248 - ox, 0.538 - oy, z - oz, 0.324, 0.023, chrome)
+      part(s * 1.266 - ox, 0.538 - oy, z - oz, 0.245, 0.044, 0x52606b)
+      part(s * 1.286 - ox, 0.538 - oy, z - oz, 0.146, 0.08, chrome)
       const spin = new T.Group()
-      spin.position.set(s * 1.3, 0.538, z)
+      spin.position.set(s * 1.3 - ox, 0.538 - oy, z - oz)
       tyres.push(spin)
-      body.add(spin)
+      hub.add(spin)
       for (let j = 0; j < 8; j++) {
         const a = (j * tau) / 8,
           m = wheel(0, 0.187 * Math.sin(a), 0.187 * Math.cos(a), 0.026, 0.032, 0xb6beca)
@@ -229,13 +241,29 @@ export function truck(model = fleet[0]) {
   body.add(
     painted(fixed, new T.MeshPhongMaterial({ vertexColors: true, shininess: 23, specular: 0x242627 })),
   )
+  for (const { hub } of steered) {
+    const parts = hub.children.filter((m) => m.material?.isMeshPhongMaterial)
+    hub.remove(...parts)
+    hub.add(
+      painted(parts, new T.MeshPhongMaterial({ vertexColors: true, shininess: 23, specular: 0x242627 })),
+    )
+  }
   for (const group of tyres) {
     const parts = group.children.slice()
     group.clear().add(painted(parts, new T.MeshLambertMaterial({ vertexColors: true })))
   }
+  // The same wheelbase the handling uses, so the wheels match the turn.
+  const wheelbase = model.artic ? 3.55 : 5.24 + extra * 0.6
   return {
     root,
-    update(dt, v, steer, acc, braking, blink, lights, sweep) {
+    update(dt, v, steer, acc, braking, blink, lights, sweep, wheelAngle = 0) {
+      // Ackermann: the inner wheel turns more, and a second steered axle,
+      // nearer the rear, less.
+      const t = Math.tan(wheelAngle)
+      for (const { hub, s, z } of steered)
+        hub.rotation.y = -Math.atan(
+          ((wheelbase - (z - model.axles[0])) * t) / (wheelbase - s * 1.032 * t),
+        )
       for (const arm of wipers) arm.rotation.z = -sweep
       for (const t of tyres) t.rotation.x -= (v * dt) / 0.537
       body.rotation.z = T.MathUtils.damp(

@@ -393,10 +393,10 @@ export function collide(p, b) {
 }
 // Blend the existing dry response with the forces available on saturated tarmac.
 // Curvature is in 1/m. All three acceleration limits are in m/s².
+// Road wheel angle in radians: full lock eases off with speed.
+export const wheelAngle = (steer, speed) => steer * (0.72 / (1 + speed ** 2 * 0.0075))
 function tyreResponse(speed, steer, weight, wet, braking, throttle, model) {
-  const curve =
-    Math.tan(steer * (0.72 / (1 + speed ** 2 * 0.0075))) /
-    (model.artic ? 3.55 : 5.24 + model.extension * 0.6)
+  const curve = Math.tan(wheelAngle(steer, speed)) / (model.artic ? 3.55 : 5.24 + model.extension * 0.6)
   const brakes = 8 / (1 + weight * 0.022)
   // Net wheel power in W, with chassis-specific tare and a low-speed torque limit.
   const mass = 1000 * (model.tare + weight)
