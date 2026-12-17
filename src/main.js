@@ -4,7 +4,7 @@ import { couple, parked, dock, guide } from './artic.js'
 import { fleet, trade, spec } from './fleet.js'
 import { overlaps } from './traffic.js'
 import { collide } from './sim.js'
-import { advanceDay } from './career.js'
+import { advanceDay, post, recoveryCharge, money } from './career.js'
 import { titleMenu } from './title.js'
 import { snapshot, decode, restore } from './save.js'
 import { trains } from './trains.js'
@@ -485,7 +485,16 @@ function action(key, choice) {
     camHeading = p.a
     navTimer = 0
     pause('')
-    report('air', found ? 'Recovered to a clear lane' : 'No clear lane available')
+    let notice = found ? 'Recovered to a clear lane' : 'No clear lane available'
+    if (found && job.career) {
+      const charge = recoveryCharge(job.earnings)
+      job.career.recoveries++
+      if (charge) {
+        post(job, 'recovery', -charge)
+        notice += ' • −' + money(charge)
+      }
+    }
+    report('air', notice)
     return
   }
   if (state.pause) return

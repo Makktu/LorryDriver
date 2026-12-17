@@ -17,6 +17,8 @@ export function newCareer() {
     penalties: 0,
     fines: 0,
     tickets: 0,
+    recovery: 0,
+    recoveries: 0,
     last: null,
   }
 }
@@ -27,10 +29,16 @@ export function advanceDay(job, day) {
     c.day = day
   }
 }
+// The interface listens for charges a player incurs, to flag them on the balance.
+export const losses = { listen: null }
+const charges = new Set(['penalties', 'fines', 'recovery'])
 export function post(job, category, amount) {
   job.earnings += amount
   if (job.career) job.career[category] += category === 'vehicles' ? -amount : Math.abs(amount)
+  if (amount < 0 && charges.has(category)) losses.listen?.(-amount)
 }
+// Recovering to a clear lane costs a tenth of whatever is in the bank.
+export const recoveryCharge = (balance) => Math.floor(Math.max(0, balance) * 0.1)
 export function fineAmount(kind, balance) {
   return offences[kind][1] + Math.floor(Math.max(0, balance) * 0.02)
 }

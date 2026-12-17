@@ -201,6 +201,11 @@ export function decode(text, state) {
       check(Number.isSafeInteger(c[key]) && (key === 'opening' || c[key] >= 0))
       job.career[key] = c[key]
     }
+    // Recovery charges arrived later; older saves have none.
+    for (const key of ['recovery', 'recoveries']) {
+      check(c[key] === undefined || (Number.isSafeInteger(c[key]) && c[key] >= 0))
+      job.career[key] = c[key] ?? 0
+    }
     check(c.day >= 1)
     if (c.last) {
       const { kind, amount, day } = c.last

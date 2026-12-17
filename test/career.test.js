@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { advanceDay, post, witness, monitor } from '../src/career.js'
+import { advanceDay, post, witness, monitor, recoveryCharge, losses, newCareer } from '../src/career.js'
 import { Climate } from '../src/climate.js'
 import { start, Dispatch, drive } from '../src/sim.js'
 import { roads, makeYards, along } from '../src/map.js'
@@ -129,4 +129,24 @@ test('stronger engines pull faster up the same hill', () => {
     return p.v
   })
   assert(speed[2] > speed[1] && speed[1] > speed[0])
+})
+
+test('recovery costs a tenth of the balance and every charge is flagged to the interface', () => {
+  assert.equal(recoveryCharge(12345), 1234)
+  assert.equal(recoveryCharge(-500), 0)
+  const job = { earnings: 1000, career: newCareer() },
+    heard = []
+  losses.listen = (amount) => heard.push(amount)
+  try {
+    post(job, 'recovery', -recoveryCharge(job.earnings))
+    post(job, 'fines', -65)
+    post(job, 'penalties', -250)
+    post(job, 'fuel', -80)
+    post(job, 'income', 300)
+  } finally {
+    losses.listen = null
+  }
+  assert.deepEqual(heard, [100, 65, 250])
+  assert.equal(job.career.recovery, 100)
+  assert.equal(job.earnings, 805)
 })

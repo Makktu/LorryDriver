@@ -829,6 +829,72 @@ h2 {
 }
 .bank b {
   color: white;
+  transition: color 0.4s;
+}
+.bank b.hit {
+  color: #ff5a4a;
+  text-shadow: 0 0 12px #ff2a1acc;
+  transition: none;
+}
+#job.jolt {
+  animation: jolt 0.5s ease-out;
+}
+@keyframes jolt {
+  0% {
+    transform: translateX(0);
+    box-shadow:
+      0 0 0 2px #ff4a3a,
+      0 0 26px #ff2a1a99;
+  }
+  15% {
+    transform: translateX(-6px);
+  }
+  35% {
+    transform: translateX(5px);
+  }
+  55% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(1px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+#loss {
+  position: fixed;
+  z-index: 100;
+  transform: translate(-100%, 0);
+  color: #ff5a4a;
+  font-weight: 800;
+  font-size: 22px;
+  text-shadow:
+    0 0 10px #ff2a1acc,
+    0 2px 4px #000a;
+  pointer-events: none;
+  opacity: 0;
+}
+#loss.show {
+  animation: loss 2.2s ease-out forwards;
+}
+@keyframes loss {
+  0% {
+    opacity: 0;
+    transform: translate(-100%, -10px) scale(1.6);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-100%, 2px) scale(1);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-100%, 18px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-100%, 34px);
+  }
 }
 .account {
   padding: 10px 14px;

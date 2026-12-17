@@ -4,7 +4,7 @@ import { jobBoard } from './jobs.js'
 import { guide, angle } from './artic.js'
 import { spec } from './fleet.js'
 import { showroom } from './showroom.js'
-import { money, offences } from './career.js'
+import { money, offences, losses } from './career.js'
 import busRoutes from './bus-routes.json' with { type: 'json' }
 import { saveMenu } from './save-menu.js'
 import { pumpAt, fuelColour, price, litres } from './fuel.js'
@@ -161,7 +161,7 @@ export function interfaceUI(state, action) {
  <button id="diesel" class="panel" data-key="n" title="N • Route to diesel or cancel"><span>DIESEL</span><b id="litres"></b><i></i></button><div id="speed"><canvas id="dial"></canvas><div id="gear"></div><div id="limit" class="limit">30</div></div>
  <div id="nav" class="panel" title="Open route map (M)" data-key="m"><div class="row" id="turn"></div><canvas id="mini"></canvas><div id="street" class="row"></div></div>
  <button class="panel" id="help" data-key="escape"><span><kbd>W A S D</kbd> Drive</span><span><kbd>C</kbd> Camera</span><span><kbd>M</kbd> Map</span><span><kbd>Esc</kbd> Menu</span></button>
- <div id="hitch" hidden></div><div id="citation" hidden role="status"></div><div id="message"></div><div id="status"></div>
+ <div id="hitch" hidden></div><div id="citation" hidden role="status"></div><div id="loss" aria-hidden="true"></div><div id="message"></div><div id="status"></div>
  <div id="touch"><div class="row"><button data-hold="a">${icon('ChevronLeft')}</button><button data-hold="d">${icon('ChevronRight')}</button></div><button data-key="e">Load</button><div class="row"><button data-hold="s">${icon('ArrowDown')}</button><button data-hold="w">${icon('ArrowUp')}</button></div></div>
  <div id="overlay" hidden></div>`
   const refresh = () => createIcons({ icons })
@@ -262,6 +262,7 @@ export function interfaceUI(state, action) {
  <span>Fuel &amp; callouts<b>${money(-job.career.fuel)}</b></span>
  <span>Penalties<b>${money(-job.career.penalties)}</b></span>
  <span>Police fines (${job.career.tickets})<b>${money(-job.career.fines)}</b></span>
+ <span>Recoveries (${job.career.recoveries ?? 0})<b>${money(-(job.career.recovery ?? 0))}</b></span>
  </div>
  ${job.career.last ? '<p>Last ticket · Day ' + job.career.last.day + ' · ' + offences[job.career.last.kind][0] + ' · −' + money(job.career.last.amount) + '</p>' : ''}
  </section>
@@ -559,6 +560,42 @@ export function interfaceUI(state, action) {
   }
   let lastDraw = -1,
     prevTarget
+  // A charge counts the balance down in red, drops the amount beneath it and
+  // jolts the panel, whatever the cause: tickets, recovery or a failed job.
+  let drop = null
+  losses.listen = (amount) => {
+    const now = performance.now()
+    const shown = drop ? drop.from + (drop.to - drop.from) * ease((now - drop.start) / 900) : null
+    drop = { from: shown ?? job.earnings + amount, to: job.earnings, start: now }
+    const panel = $('job'),
+      loss = $('loss'),
+      figure = panel?.querySelector('.bank b')?.getBoundingClientRect()
+    if (!panel || !loss) return
+    panel.classList.remove('jolt')
+    loss.classList.remove('show')
+    void panel.offsetWidth
+    panel.classList.add('jolt')
+    if (figure?.width) {
+      loss.textContent = '−' + money(amount).replace('−', '')
+      loss.style.left = figure.right + 'px'
+      loss.style.top = panel.getBoundingClientRect().bottom + 4 + 'px'
+      loss.classList.add('show')
+    }
+  }
+  const ease = (t) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3
+  function bank() {
+    let value = job.earnings,
+      hit = false
+    if (drop) {
+      const t = (performance.now() - drop.start) / 900
+      if (t > 1.8) drop = null
+      else {
+        hit = true
+        value = Math.round(drop.from + (job.earnings - drop.from) * ease(t))
+      }
+    }
+    return `<div class="bank">Day ${job.career.day} · Balance <b${hit ? ' class="hit"' : ''}>${money(value)}</b></div>`
+  }
   function render() {
     const hitch = $('hitch')
     hitch.hidden = !p.trailer
@@ -638,8 +675,8 @@ export function interfaceUI(state, action) {
         'job',
         timer +
           (job.free
-            ? `<div class="row"><div class="icon">${icon('Truck')}</div><div><small>Driving empty</small><h1>${job.target?.name ?? 'No active job'}</h1></div></div><div id="cargo">M · Find a depot <strong>K · Jobs</strong></div><div class="bank">Day ${job.career.day} · Balance <b>${money(job.earnings)}</b></div>`
-            : `<div class="row"><div class="icon">${icon(job.loaded ? 'PackageCheck' : 'Package')}</div><div><small>${job.loaded ? 'Deliver to' : 'Pick up from'}</small><h1>${job.target.name}</h1></div></div><div id="cargo"><span>${job.cargo} &nbsp; · &nbsp; ${job.weight} t</span><strong>£${job.pay}</strong></div><div class="bank">Day ${job.career.day} · Balance <b>${money(job.earnings)}</b></div>`),
+            ? `<div class="row"><div class="icon">${icon('Truck')}</div><div><small>Driving empty</small><h1>${job.target?.name ?? 'No active job'}</h1></div></div><div id="cargo">M · Find a depot <strong>K · Jobs</strong></div>${bank()}`
+            : `<div class="row"><div class="icon">${icon(job.loaded ? 'PackageCheck' : 'Package')}</div><div><small>${job.loaded ? 'Deliver to' : 'Pick up from'}</small><h1>${job.target.name}</h1></div></div><div id="cargo"><span>${job.cargo} &nbsp; · &nbsp; ${job.weight} t</span><strong>£${job.pay}</strong></div>${bank()}`),
       ) || dirty
     const [arrow, name, dist] = instruction(p, nav, job)
     dirty = html('turn', icon(arrow) + '<b>' + dist + '</b><span>' + name + '</span>') || dirty
