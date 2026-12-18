@@ -347,6 +347,10 @@ export function busModels(builders, finish) {
     root.add(board)
     let model, service, lane, x, z
     return (c) => {
+      if (c.idle) {
+        lane = null
+        return
+      }
       const moved = (x - c.x) ** 2 + (z - c.z) ** 2
       if (service && lane === c.lane && moved < 4 ** 2) return
       x = c.x

@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { advanceDay, post, witness, monitor, recoveryCharge, losses, newCareer } from '../src/career.js'
+import {
+  advanceDay,
+  post,
+  witness,
+  monitor,
+  recoveryCharge,
+  losses,
+  newCareer,
+  fineAmount,
+} from '../src/career.js'
 import { Climate } from '../src/climate.js'
 import { start, Dispatch, drive } from '../src/sim.js'
 import { roads, makeYards, along } from '../src/map.js'
@@ -115,16 +124,18 @@ test('a speeding episode incurs one scaled fine even when multiple patrols see i
   run(8)
   assert.equal(j.earnings, 0)
   post(j, 'income', 10000)
+  const firstFine = fineAmount('speed', j.earnings)
   ai.cars = [{ ...car }, { ...car }]
   run(50)
-  assert.equal(j.earnings, 9735)
+  assert.equal(j.earnings, 10000 - firstFine)
   assert.equal(j.career.tickets, 1)
   p.v = 10
   run(10)
   p.v = 16
+  const secondFine = fineAmount('speed', j.earnings)
   run(5)
   assert.equal(j.career.tickets, 2)
-  assert.equal(j.career.fines, 265 + 65 + 194)
+  assert.equal(j.career.fines, firstFine + secondFine)
 })
 test('a witnessed crossing of the Binley Road stop line is fined on red only', () => {
   const r = roads.find((r) => r.from === '164835811' && r.to === '26095029')
@@ -137,7 +148,7 @@ test('a witnessed crossing of the Binley Road stop line is fined on red only', (
       j = job()
     const ai = { time: () => t, cars: [{ ...car, x: x + 12, z }] }
     drive(0.05, p, new Set(), j, world, ai, noop)
-    assert.equal(j.earnings, phase === 'red' ? -120 : 0)
+    assert.equal(j.earnings, phase === 'red' ? -180 : 0)
     assert.equal(j.career.tickets, phase === 'red' ? 1 : 0)
   }
 })
@@ -166,7 +177,7 @@ test('vehicle impacts incur a fine only with a witness', () => {
     }
     drive(0.05, p, new Set(), j, world, { cars: [other, { ...car, police, x: p.x + 14, z: p.z }] }, noop)
     assert.equal(p.v, 0)
-    assert.equal(j.earnings, police ? -180 : 0)
+    assert.equal(j.earnings, police ? -275 : 0)
   }
 })
 test('stronger engines pull faster up the same hill', () => {

@@ -5,6 +5,21 @@ import { makeWalkers } from '../src/people.js'
 import { makeYards, nearest, wrap, along, opening } from '../src/map.js'
 import { start, Dispatch, drive } from '../src/sim.js'
 const empty = () => {}
+test('regional traffic retires old journeys when the player streams into another town', () => {
+  const traffic = createTraffic()
+  const yards = makeYards(() => 0.4)
+  const weather = { minutes: 495, wet: 0, rain: 0, fog: 0 }
+  for (const town of ['Coventry', 'Rugby', 'Nuneaton', 'Leamington Spa', 'Coventry']) {
+    const y = yards.find((yard) => yard.town === town)
+    const [x, z, a] = along(y.r, y.s, -y.r.w * 0.5)
+    const p = { x, z, a, v: 0, lift: 0 }
+    for (let i = 0; i < 40; i++) traffic.update(0.05, p, [], weather)
+    const active = traffic.cars.filter((c) => !c.idle)
+    assert(active.length > 5)
+    assert(active.every((c) => c.lane && Math.hypot(c.x - x, c.z - z) < 500))
+    assert(traffic.cars.filter((c) => c.idle).every((c) => !c.lane && !c.move && !c.near.length))
+  }
+})
 test('Traffic passes a parked lorry on the left, queues behind it and never overlaps', () => {
   const traffic = createTraffic(),
     p = start(),
@@ -45,6 +60,44 @@ test('Vehicle yields when the player blocks a turn, then continues once it clear
   p.x += 100
   for (let i = 0; i < 420; i++) ai.update(1 / 60, p)
   assert(c.s > turn.t + 5)
+})
+test('opposing stopped vehicles can negotiate a narrow road without a nearby junction', () => {
+  const ai = createTraffic()
+  ai.cars.splice(2)
+  ai.reset(10)
+  const [car, van] = ai.cars
+  for (const [i, body] of ai.cars.entries()) {
+    // Both paths deliberately lack junction nodes, reproducing a meeting
+    // on a long road section outside the junction look-ahead window.
+    const lane = {
+      length: 1e9,
+      nodes: [],
+      events: [],
+      sample: (s) => ({ x: 2000, z: i ? 1963 + s : 2030 - s, a: i ? Math.PI : 0, lift: 0 }),
+    }
+    const [w, d, max] = sizes[i ? 'van' : 'car']
+    Object.assign(body, lane.sample(30), {
+      lane,
+      length: lane.length,
+      s: 30,
+      type: i ? 'van' : 'car',
+      w,
+      d,
+      max,
+      v: 0,
+      still: 0,
+      idle: false,
+      retry: 0,
+    })
+  }
+  const away = { x: 0, z: 0, a: 0, v: 0 }
+  for (let i = 0; i < 100; i++) {
+    ai.update(0.05, away)
+    assert.equal(car.node, undefined)
+    assert.equal(van.node, undefined)
+    assert(!overlaps(car, van), 'deadlock recovery must retain collision clearance')
+  }
+  assert(car.s > 30 && van.s < 30, 'one vehicle should make room for the other')
 })
 test('Live crossing and moving queue keep clear of one another', () => {
   const ai = createTraffic(),

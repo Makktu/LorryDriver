@@ -92,10 +92,12 @@ export const fleet = [
   },
 ]
 export const spec = (job) => fleet[job.tier ?? 0]
+export const tradeCredit = (job, p) =>
+  Math.round(spec(job).credit * (1 - (0.65 * (p.vehicleDamage ?? 0)) / 100))
 export function quote(job, p, tier) {
   const target = fleet[tier]
   if (!target || !Number.isInteger(tier) || tier === job.tier) return { reason: 'Choose another lorry' }
-  const cost = target.price - spec(job).credit
+  const cost = target.price - tradeCredit(job, p)
   let reason = ''
   if (p.trailer?.coupled) reason = 'Release your trailer first'
   else if (job.deadline) reason = 'Finish your express job first'
@@ -110,6 +112,8 @@ export function trade(job, p, tier) {
   if (reason) return false
   post(job, 'vehicles', -cost)
   job.tier = tier
+  p.vehicleDamage = 0
+  p.serviceKm = 0
   p.d = 4.1 + spec(job).extension / 2
   p.trailer = spec(job).artic && !job.free ? parked(job.from) : null
   p.park = true

@@ -8,16 +8,23 @@ export const home = (x, z) => key(Math.floor(x / size), Math.floor(z / size))
 
 // Hosted builds request just the visible neighbourhood. The portable build
 // keeps compressed payloads in inert script tags and uses the same decoder.
-export async function readChunk(id) {
+export async function readChunk(id, signal) {
   const tag = document.getElementById('map-' + id)
-  let bytes
-  if (tag) bytes = Uint8Array.from(atob(tag.textContent), (c) => c.charCodeAt(0))
-  else {
-    const res = await fetch('./coventry/' + id + '.bin', { signal: AbortSignal.timeout(15000) })
+  let source
+  if (tag) {
+    const bytes = Uint8Array.fromBase64
+      ? Uint8Array.fromBase64(tag.textContent)
+      : Uint8Array.from(atob(tag.textContent), (c) => c.charCodeAt(0))
+    source = new Blob([bytes]).stream()
+  } else {
+    const timeout = AbortSignal.timeout(15000)
+    const res = await fetch('./coventry/' + id + '.bin', {
+      signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : (signal ?? timeout),
+    })
     if (!res.ok) throw Error('Map tile ' + id + ' HTTP ' + res.status)
-    bytes = await res.arrayBuffer()
+    source = res.body
   }
-  const unzip = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+  const unzip = source.pipeThrough(new DecompressionStream('gzip'))
   return new Response(unzip).json()
 }
 
@@ -88,8 +95,13 @@ export function createStream(yards, create, load = readChunk) {
     for (const [id, b] of raw)
       if (!required.has(id)) {
         terrain.release(...b.tile)
-        for (let k = 0; k < b.corrections.length; k += 2) terrain.corrections.delete(b.corrections[k])
+        for (const k of b.corrections) terrain.corrections.delete(k)
         raw.delete(id)
+      }
+    for (const [id, entry] of pending)
+      if (!required.has(id)) {
+        pending.delete(id)
+        entry.controller.abort()
       }
     for (const id of retry.keys()) if (!required.has(id)) retry.delete(id)
   }
@@ -97,9 +109,11 @@ export function createStream(yards, create, load = readChunk) {
     for (const [id, file] of required) {
       if (pending.size >= 6) break
       if (raw.has(id) || pending.has(id) || retry.get(id) > performance.now()) continue
-      const task = load(file)
+      const entry = { controller: new AbortController(), task: null }
+      pending.set(id, entry)
+      entry.task = (async () => load(file, entry.controller.signal))()
         .then((b) => {
-          if (!required.has(id)) return
+          if (pending.get(id) !== entry || !required.has(id)) return
           if (
             !b.tile ||
             b.tile[0] + '-' + b.tile[1] !== file ||
@@ -109,21 +123,27 @@ export function createStream(yards, create, load = readChunk) {
             throw Error('Invalid tile ' + id)
           terrain.register(b.tile)
           const c = b.corrections
-          for (let k = 0; k < c.length; k += 2) terrain.corrections.set(c[k], c[k + 1] / 1000)
-          raw.set(id, b)
+          const keys = new Float64Array(c.length / 2)
+          for (let k = 0; k < c.length; k += 2) {
+            terrain.corrections.set(c[k], c[k + 1] / 1000)
+            keys[k / 2] = c[k]
+          }
+          raw.set(id, { ...b, tile: b.tile.slice(0, 2), corrections: keys })
           retry.delete(id)
           stats.peakData = Math.max(raw.size, stats.peakData)
         })
         .catch((err) => {
+          if (pending.get(id) !== entry) return
           console.warn(err)
           stats.failures++
           retry.set(id, performance.now() + 1500)
         })
         .finally(() => {
-          pending.delete(id)
-          pump()
+          if (pending.get(id) === entry) {
+            pending.delete(id)
+            pump()
+          }
         })
-      pending.set(id, task)
     }
   }
   function update(x, z, budget = 3) {
@@ -153,7 +173,7 @@ export function createStream(yards, create, load = readChunk) {
       progress?.(fraction())
       if (desired.every((t) => active.has(t.id))) return
       if (!pending.size && retry.size) throw Error('Map data unavailable')
-      if (pending.size) await Promise.race(pending.values())
+      if (pending.size) await Promise.race([...pending.values()].map((entry) => entry.task))
       else await new Promise((resolve) => setTimeout(resolve, 0))
     }
   }

@@ -53,7 +53,7 @@ export function nearestPump(p) {
     result
   for (const { site, d } of options.slice(0, 4)) {
     if (d > best) break
-    const nav = route(p.x, p.z, site, p.a, p.lift)
+    const nav = route(p.x, p.z, site, p.a, p.lift, true, true)
     if (nav.dist < best) {
       best = nav.dist
       result = site

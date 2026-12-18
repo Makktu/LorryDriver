@@ -65,7 +65,8 @@ export function wetRoad(world) {
       uniforms.weatherTime.value = elapsed
       uniforms.night.value = 1 - day
       uniforms.water.value = wet
-      if (wet < 0.005 || (elapsed - last < 0.033 && viewMode === cab && last >= 0)) return
+      if (wet < 0.005 || (elapsed >= last && elapsed - last < 0.05 && viewMode === cab && last >= 0))
+        return
       last = elapsed
       viewMode = cab
       view.copy(camera)

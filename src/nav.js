@@ -1,5 +1,6 @@
 import { expressUntil } from './express.js'
 import { stations } from './fuel.js'
+import { garages } from './maintenance.js'
 import { crossings } from './railway.js'
 import { heritage } from './heritage.js'
 import {
@@ -48,7 +49,11 @@ export function instruction(p, nav, job) {
   }
   const t = nav.turn
   if (nav.stop && (nav.stop.inside(p.x, p.z) || nav.dist < 38))
-    return ['MapPin', 'Diesel pump', formatDist(distance(nav.stop.bay, [p.x, p.z]))]
+    return [
+      'MapPin',
+      nav.stop.garage ? 'Repair garage' : 'Diesel pump',
+      formatDist(distance(nav.stop.bay, [p.x, p.z])),
+    ]
   if (!nav.stop && (job.target.inside(p.x, p.z) || nav.dist < 30))
     return ['MapPin', 'Loading bay', formatDist(distance(job.target.bay, [p.x, p.z]))]
   const next = nav.line.find(([x, z]) => Math.hypot(x - p.x, z - p.z) > 10)
@@ -83,13 +88,21 @@ export function mapDraw(g, w, h, p, nav, yards, job, big = false, preview = null
     z = big ? (view.z ?? height / 2) : p.z
   const scale = big ? mapScale(w, h) * (view.zoom ?? 1) : clamp(h / (nav.dist + 45), 0.46, 1.45)
   const regional = big && scale < 0.064
+  const cos = Math.cos(a),
+    sin = Math.sin(a),
+    centreY = h * (big ? 0.5 : 0.73)
   const point = ([X, Z]) => [
-    w * 0.5 + scale * ((X - x) * Math.cos(a) + (Z - z) * Math.sin(a)),
-    h * (big ? 0.5 : 0.73) + scale * ((Z - z) * Math.cos(a) - (X - x) * Math.sin(a)),
+    w * 0.5 + scale * ((X - x) * cos + (Z - z) * sin),
+    centreY + scale * ((Z - z) * cos - (X - x) * sin),
   ]
+  const lineTo = ([X, Z]) =>
+    g.lineTo(
+      w * 0.5 + scale * ((X - x) * cos + (Z - z) * sin),
+      centreY + scale * ((Z - z) * cos - (X - x) * sin),
+    )
   const path = (pts) => {
     g.beginPath()
-    for (const q of pts) g.lineTo(...point(q))
+    for (const q of pts) lineTo(q)
   }
   const label = (s, x, y, c, size = 12, align = 'center') => {
     g.textAlign = align
@@ -136,20 +149,25 @@ export function mapDraw(g, w, h, p, nav, yards, job, big = false, preview = null
     g.save()
     g.translate(w / 2 - x * scale, h / 2 - z * scale)
     g.scale(scale / 2, scale / 2)
-    for (const tile of view.overview.paths) {
-      if (
-        Math.abs(tile.pos[0] - x) > w / (2 * scale) + 250 ||
-        Math.abs(tile.pos[1] - z) > h / (2 * scale) + 250
-      )
-        continue
-      g.fill((tile.path ??= new Path2D(tile.d)))
-    }
+    const { paths, pathCache } = view.overview
+    const rx = w / (2 * scale) + 250,
+      rz = h / (2 * scale) + 250
+    for (let i = Math.ceil((x - rx - 125) / 250); i <= Math.floor((x + rx - 125) / 250); i++)
+      for (let j = Math.ceil((z - rz - 125) / 250); j <= Math.floor((z + rz - 125) / 250); j++) {
+        const id = i + ',' + j
+        if (!paths.has(id)) continue
+        const shape = pathCache.get(id) ?? new Path2D(paths.get(id))
+        pathCache.delete(id)
+        pathCache.set(id, shape)
+        if (pathCache.size > 512) pathCache.delete(pathCache.keys().next().value)
+        g.fill(shape)
+      }
     g.restore()
   }
   for (const [, , , , ring] of view.buildings ?? []) {
     if (!big && (Math.abs(ring[0][0] - x) > range || Math.abs(ring[0][1] - z) > range)) continue
     g.moveTo(...point(ring[0]))
-    for (let i = 1; i < ring.length; i++) g.lineTo(...point(ring[i]))
+    for (let i = 1; i < ring.length; i++) lineTo(ring[i])
     g.closePath()
   }
   g.fill()
@@ -194,8 +212,17 @@ export function mapDraw(g, w, h, p, nav, yards, job, big = false, preview = null
       g.stroke()
       g.setLineDash([])
     }
-    // Only the first kilometre of a long route can enter the cab display.
-    path([[p.x, p.z], ...(big ? nav.line : nav.line.slice(0, 600))])
+    // Limit the cab route by distance, even when its vertices are compacted.
+    g.beginPath()
+    let previous = [p.x, p.z],
+      travelled = 0
+    g.moveTo(...point(previous))
+    for (const q of nav.line) {
+      lineTo(q)
+      travelled += Math.hypot(q[0] - previous[0], q[1] - previous[1])
+      if (!big && travelled > 2400) break
+      previous = q
+    }
     g.lineWidth = big ? 7 : 9
     g.strokeStyle = '#312b20'
     g.stroke()
@@ -350,6 +377,33 @@ export function mapDraw(g, w, h, p, nav, yards, job, big = false, preview = null
       g.stroke()
       g.restore()
       if (active && big) label('Diesel', u, v - 18, '#6af6bd')
+    }
+    for (const garage of garages(yards)) {
+      const active = garage === nav.stop
+      const [u, v] = point(garage.bay)
+      if (u < 0 || v < 0 || u > w || v > h) continue
+      g.save()
+      g.translate(u, v)
+      const size = active ? 1.28 : regional ? 0.72 : 1
+      g.scale(size, size)
+      g.fillStyle = '#214967'
+      g.strokeStyle = active ? gold : '#84c8ff'
+      g.lineWidth = 1.6
+      g.beginPath()
+      g.roundRect(-9, -9, 18, 18, 4)
+      g.fill()
+      g.stroke()
+      g.strokeStyle = '#d9f0ff'
+      g.lineWidth = 2.5
+      g.beginPath()
+      g.moveTo(-5, 5)
+      g.lineTo(2, -2)
+      g.moveTo(6, -5)
+      g.lineTo(2, -2)
+      g.lineTo(-1, -6)
+      g.stroke()
+      g.restore()
+      if (active && big) label('HGV service', u, v - 18, '#84c8ff')
     }
     if (!regional)
       for (const c of crossings) {

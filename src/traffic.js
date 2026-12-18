@@ -135,6 +135,10 @@ function lane(ids) {
 function ordinaryJunction(n) {
   return n?.junction && !n.mini && !n.entering && !n.circulating
 }
+function sameJunction(a, b) {
+  // Two absent junction assignments do not identify a shared junction.
+  return a.node?.id != null && a.node.id === b?.node?.id
+}
 function upcoming(c) {
   let best, next
   for (const node of c.lane.nodes) {
@@ -179,7 +183,7 @@ function yieldAt(c, near, p) {
   if (m.wait) return true
   const lead = near.find((b) => b.id === m.owner)
   if (
-    lead &&
+    sameJunction(c, lead) &&
     Math.abs(lead.node.turn) < 0.35 &&
     Math.abs(m.turn) < 0.35 &&
     Math.abs(wrap(c.a - lead.a)) > 2.75
@@ -373,7 +377,7 @@ function negotiate(cars, clock, p, people) {
           foulsCrossing(b, b.d + 1) ||
           // Never push a driver that is already leaving back into the
           // junction this one is waiting to enter. That only trades places.
-          (b.node?.id === c.node?.id && b.node.delta < -b.d && c.node.delta > 0)
+          (sameJunction(c, b) && b.node.delta < -b.d && c.node.delta > 0)
         )
           return false
         // Back along already travelled road only, with room behind. A
@@ -416,7 +420,7 @@ function negotiate(cars, clock, p, people) {
       for (const b of peers)
         if (
           b.still != null &&
-          (retreats.has(b) || path.some((q) => overlaps(q, b, 1.9)) || b.node?.id === c.node?.id)
+          (retreats.has(b) || path.some((q) => overlaps(q, b, 1.9)) || sameJunction(c, b))
         ) {
           b.move = move
           b.back = retreats.get(b) ?? 0
@@ -612,6 +616,18 @@ export function createTraffic(terrain) {
     area,
     origin,
     minute = -1
+  function retire(c, releaseRoute = true) {
+    c.idle = true
+    c.x = -1000 - 30 * c.id
+    c.z = -1000
+    c.v = c.target = 0
+    c.node = c.miniNode = c.move = c.rules = c.visualPose = null
+    c.near = []
+    c.back = 0
+    c.slow = c.mark = c.still = c.stoppedAt = null
+    if (releaseRoute) c.lane = null
+    c.updateBus?.(c)
+  }
   function populate(p, minutes, initial) {
     const here = [p.x, p.z]
     if (!origin || distance(here, origin) > 36 || Math.abs(minutes - minute) > 8) {
@@ -625,12 +641,7 @@ export function createTraffic(terrain) {
     // Retire traffic at the edge of the view, never in front of the cab.
     if (local.length > target) {
       const leave = local.find((c) => dist(c) > 245)
-      if (leave) {
-        leave.x = -1000 - 30 * leave.id
-        leave.z = -1000
-        leave.idle = true
-        leave.v = 0
-      }
+      if (leave) retire(leave)
       return
     }
     if (local.length === target || !area.choices.length) return
@@ -701,7 +712,8 @@ export function createTraffic(terrain) {
       )
     )
   }
-  const owners = new Map()
+  const owners = new Map(),
+    claims = new Set()
   let clock = 0,
     think = 0
   let conditions
@@ -712,45 +724,38 @@ export function createTraffic(terrain) {
     if (think <= 0) {
       if (clock >= replenish) {
         if (Number.isFinite(weather?.minutes)) {
+          for (const c of cars) if (!c.idle && (c.x - p.x) ** 2 + (c.z - p.z) ** 2 > 480 ** 2) retire(c)
           const initial = !origin || distance([p.x, p.z], origin) > 230
           for (let i = 0; i < (initial ? 32 : 3); i++) populate(p, weather.minutes, initial)
         }
         replenish = clock + 0.22
       }
       conditions = drivingConditions(weather)
-      for (const c of cars) {
-        if (c.idle) {
-          c.node = null
-          c.near = []
-          continue
-        }
+      const active = cars.filter((c) => !c.idle)
+      for (const c of active) {
         c.lane.extend?.(c.s + (c.v > 13 ? 250 : 80))
         const node = upcoming(c)
         if (c.node?.id !== node?.id) c.arrival = clock
         c.node = node
-        c.near = cars.filter(
+        c.near = active.filter(
           (b) =>
             b !== c &&
             (b.x - c.x) ** 2 + (b.z - c.z) ** 2 < (c.v > 13 || c.rules?.road?.motor ? 180 : 48) ** 2,
         )
       }
-      for (const c of cars) if (!c.idle) c.rules = trafficRules(c, p, clock, conditions.grip)
-      meterEntries(cars, conditions.grip)
-      meterMinis(cars, owners, clock, conditions.grip)
-      reserve(cars, owners, clock)
-      negotiate(cars, clock, p, people)
-      for (const c of cars) {
-        if (!c.idle && stranded(c, p)) {
-          c.x = -1000 - 30 * c.id
-          c.z = -1000
-          c.idle = true
-          c.v = 0
-          c.move = null
-        }
-        if (c.idle) {
-          c.target = 0
+      for (const c of active) c.rules = trafficRules(c, p, clock, conditions.grip)
+      meterEntries(active, conditions.grip)
+      meterMinis(active, owners, clock, conditions.grip)
+      reserve(active, owners, clock)
+      negotiate(active, clock, p, people)
+      claims.clear()
+      for (const c of active) {
+        if (stranded(c, p)) {
+          retire(c, Number.isFinite(weather?.minutes))
           continue
         }
+        if (c.node) claims.add(c.node.id)
+        if (c.miniNode) claims.add(c.miniNode.id)
         const walkers = people.filter((b) => (b.x - c.x) ** 2 + (b.z - c.z) ** 2 < 40 ** 2)
         c.grade = 0
         if (terrain && Math.hypot(c.x - p.x, c.z - p.z) < 225) {
@@ -761,6 +766,7 @@ export function createTraffic(terrain) {
         c.lane.planLane?.(c, [p, ...c.near])
         c.target = safeSpeed(c, c.near, p, walkers, conditions)
       }
+      for (const id of owners.keys()) if (!claims.has(id)) owners.delete(id)
       think = 0.1
     }
     for (const c of cars) {
@@ -825,11 +831,7 @@ export function createTraffic(terrain) {
     owners.clear()
     for (const c of cars) {
       c.flashUntil = 0
-      c.idle = true
-      c.x = -1000 - 30 * c.id
-      c.z = -1000
-      c.v = 0
-      c.slow = c.mark = null
+      retire(c, c.length >= 1e8)
       c.edge = c.edgeUntil = 0
       c.edgeWant = 0.28
       c.move = c.still = null

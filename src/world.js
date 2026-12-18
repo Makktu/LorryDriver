@@ -1,6 +1,7 @@
 import { deckLift, deckRoads, deckPoint } from './decks.js'
 import { stations } from './fuel.js'
 import { forecourt } from './forecourt.js'
+import { garageFor, workshopOffset } from './maintenance.js'
 import { groundCover, coverAt, countryside, railTexture, verges, hedgeLeaves } from './countryside.js'
 import { clearFront } from './heritage.js'
 import { gantries } from './gantries.js'
@@ -127,6 +128,9 @@ export function buildWorld(root, allYards, load) {
     ...Object.values(surfacesKit),
     ...Object.values(buildingsKit),
   ])
+  for (const resource of shared)
+    if (resource.isMaterial)
+      for (const value of Object.values(resource)) if (value?.isTexture) shared.add(value)
   const ground = [],
     lamps = [],
     people = [],
@@ -143,9 +147,10 @@ export function buildWorld(root, allYards, load) {
       scene.traverse((o) => {
         if (o.isInstancedMesh) o.dispose()
         if (o.geometry) resources.add(o.geometry)
-        if (o.material && !shared.has(o.material)) {
-          resources.add(o.material)
-          if (o.material.map) resources.add(o.material.map)
+        for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
+          if (!material || shared.has(material)) continue
+          resources.add(material)
+          for (const value of Object.values(material)) if (value?.isTexture) resources.add(value)
         }
       })
       for (const r of resources) if (!shared.has(r)) r.dispose()
@@ -542,6 +547,7 @@ export function buildWorld(root, allYards, load) {
       }
     }
     for (const y of yards) {
+      const service = garageFor(y)
       const a = -y.a - (y.side * Math.PI) / 2
       // Local +Z faces the road.
       const wall = y.span - 1,
@@ -568,16 +574,17 @@ export function buildWorld(root, allYards, load) {
         1.77,
         a,
       )
-      for (const u of y.compact ? [-10, 0, 10] : [-20, -10, 0, 10, 20]) {
+      for (const slot of y.compact ? [-10, 0, 10] : [-20, -10, 0, 10, 20]) {
+        const u = service && slot === -y.side * 10 ? -y.side * workshopOffset : slot
         const [dx, dz] = pt(u, 6.94)
-        if (y.compact || Math.abs(u) !== 10) {
+        if (y.compact || Math.abs(slot) !== 10 || u !== slot) {
           box(u, 5.64, 7.08, 1.24, 0.121, 0.4, 0x545c60)
           const [lx, lz] = pt(u, 7.32)
           lamps.push({ x: lx, y: base + 5.6, z: lz, a, side: 0, yard: true })
         }
         panel(
           scene,
-          signTex('0' + (u / 10 + (y.compact ? 2 : 3)), '#ffbb26', '#1d2839', 150),
+          signTex('0' + (slot / 10 + (y.compact ? 2 : 3)), '#ffbb26', '#1d2839', 150),
           dx,
           base + 5.26,
           dz,
@@ -596,6 +603,33 @@ export function buildWorld(root, allYards, load) {
           box(u + k * 2.73, 0.63, 7.33, 0.22, 1.28, 0.22, 0xffba22, 'round')
           box(u + k * 2.73, 0.85, 7.33, 0.226, 0.25, 0.226, 0x252938, 'round')
         }
+      }
+      if (service) {
+        const [gx, gz] = y.pt(workshopOffset, 31.73)
+        panel(
+          scene,
+          signTex('WESTWAY HGV SERVICE', '#174a73', '#e9f6ff', 512),
+          gx,
+          base + 5.93,
+          gz,
+          4.8,
+          0.67,
+          a,
+        )
+        // The blue service apron is beside the yellow loading bay.
+        for (const u of [workshopOffset - 3, workshopOffset + 3])
+          for (let v = 15; v <= 29; v++) {
+            const [X, Z] = y.pt(u, v)
+            add('box', X, 0.023, Z, 0.14, 0.016, 1.02, 0x62bcea, a)
+          }
+        for (const v of [15, 29]) {
+          const [X, Z] = y.pt(workshopOffset, v)
+          add('box', X, 0.023, Z, 6, 0.016, 0.14, 0x62bcea, a)
+        }
+        const [bx, bz] = y.pt(workshopOffset, 27.6)
+        const { box: paint } = frame(bx, bz, a)
+        paint(0, 0.032, 0, 2.5, 0.025, 0.18, 0x62bcea)
+        paint(0, 0.032, 0, 0.18, 0.025, 1.65, 0x62bcea)
       }
       for (const k of [-1, 1]) {
         solid(...pt(wall * k, 13 + back), 0.18, 38 - 2 * back, a)
@@ -621,13 +655,14 @@ export function buildWorld(root, allYards, load) {
         for (let j = y.compact ? 1 : 0; j < 8; j++)
           frame(...pt(wall * k, j * 5 - 4), a).box(0, 1, 0, 0.25, 2.3, 0.25, 0x363c44)
         for (let j = 0; j < 4; j++) {
-          const u = k * (wall - 6 + (j % 2) * 2),
+          const u =
+              k * (service && y.compact && k === -y.side ? wall - 3 + (j % 2) : wall - 6 + (j % 2) * 2),
             v = 10 + Math.floor(j / 2) * 2
           solid(...pt(u, v), 1.8, 1.8, a)
           box(u, 0.8, v, 1.8, 1.5, 1.8, 0xbf8a62)
           for (const band of [-0.56, 0.56]) box(u + band, 0.84, v, 0.064, 1.48, 1.81, 0x464c49)
           box(u, 1.11, v + 0.91, 0.52, 0.31, 0.03, 0xe6e1d5)
-          box(k * (wall - 6 + (j % 2) * 2), 0.12, 10 + Math.floor(j / 2) * 2, 1.9, 0.24, 1.9, 0x84552e)
+          box(u, 0.12, v, 1.9, 0.24, 1.9, 0x84552e)
         }
       }
     }

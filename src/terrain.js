@@ -27,7 +27,10 @@ export class Terrain {
     this.tiles.get(e).set(n, tile)
   }
   release(e, n) {
-    this.tiles.get(e)?.delete(n)
+    const column = this.tiles.get(e)
+    if (!column) return
+    column.delete(n)
+    if (!column.size) this.tiles.delete(e)
   }
   survey(x, z) {
     const E = this.origin[0] + x,
@@ -48,10 +51,11 @@ export class Terrain {
     if (!tile.data) {
       const bytes = atob(tile.encoded)
       if (bytes.length !== w * w * 2) throw Error('Invalid elevation grid')
-      tile.data = Uint16Array.from(
-        { length: w * w },
-        (_, i) => bytes.charCodeAt(i * 2) + 256 * bytes.charCodeAt(i * 2 + 1),
-      )
+      const data = new Uint16Array(w * w)
+      for (let i = 0; i < data.length; i++)
+        data[i] = bytes.charCodeAt(i * 2) + 256 * bytes.charCodeAt(i * 2 + 1)
+      tile.data = data
+      tile.encoded = null
     }
     const X = dx / tile.step,
       Y = dz / tile.step

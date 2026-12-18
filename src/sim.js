@@ -2,7 +2,13 @@ import { driveTime } from './journey.js'
 import { expressUntil, premium, allowance, startBooking } from './express.js'
 import { parked, dock, follow, clearance, aligned, canHook } from './artic.js'
 import { spec } from './fleet.js'
-import { newCareer, post, cite, monitor } from './career.js'
+import { newCareer, post, cite, monitor, monitorCondition } from './career.js'
+import {
+  damageTruck,
+  enforcementDamage,
+  unroadworthy,
+  performance as vehiclePerformance,
+} from './maintenance.js'
 import { foulsCrossing, gateBlocks } from './railway.js'
 import { fuelStep } from './fuel.js'
 import { restriction } from './control.js'
@@ -40,6 +46,8 @@ export function start() {
     metres: 0,
     fuel: 100,
     filling: false,
+    vehicleDamage: 0,
+    serviceKm: 0,
   }
 }
 export class Dispatch {
@@ -54,6 +62,8 @@ export class Dispatch {
       fineUntil: {},
       observed: 0,
       legalTime: 0,
+      conditionPatrols: new Map(),
+      conditionCheck: 0,
       earnings: 0,
       count: 0,
       clock: 0,
@@ -125,7 +135,7 @@ export class Dispatch {
     const cards = offers.map((to, index) => {
       const freight = this.freight(from, to, index + offset)
       // Price the normal route, but budget time for any current diversion.
-      const path = freight.affected ? route(from.x, from.z, to) : null
+      const path = freight.affected ? route(from.x, from.z, to, undefined, undefined, true, true) : null
       return {
         ...freight,
         index,
@@ -207,6 +217,8 @@ export class Dispatch {
       a: wrap(yard.a - (yard.side * Math.PI) / 2),
       metres: p.metres,
       fuel: p.fuel,
+      vehicleDamage: p.vehicleDamage,
+      serviceKm: p.serviceKm,
       park: true,
       lift: 0,
       strain: 0,
@@ -244,7 +256,7 @@ export class Dispatch {
   freight(from, to, slot) {
     const items = spec(this).loads
     const [cargo, weight] = items[(this.count + slot) % items.length]
-    const planned = route(from.x, from.z, to, undefined, undefined, false)
+    const planned = route(from.x, from.z, to, undefined, undefined, false, true)
     const metres = planned.dist + 22
     return {
       to,
@@ -407,22 +419,24 @@ export function collide(p, b) {
 // Curvature is in 1/m. All three acceleration limits are in m/s².
 // Road wheel angle in radians: full lock eases off with speed.
 export const wheelAngle = (steer, speed) => steer * (0.72 / (1 + speed ** 2 * 0.0075))
-function tyreResponse(speed, steer, weight, wet, braking, throttle, model) {
+function tyreResponse(speed, steer, weight, wet, braking, throttle, model, health) {
   const curve = Math.tan(wheelAngle(steer, speed)) / (model.artic ? 3.55 : 5.24 + model.extension * 0.6)
-  const brakes = 8 / (1 + weight * 0.022)
+  const brakes = (8 * health.brakes) / (1 + weight * 0.022)
   // Net wheel power in W, with chassis-specific tare and a low-speed torque limit.
   const mass = 1000 * (model.tare + weight)
-  const engine = Math.min(
-    ((2.68 - speed * 0.085) * Math.sqrt(((model.kw / 180) * 8.3) / model.tare)) / (1 + weight * 0.051),
-    (model.kw * 1000) / (mass * Math.max(1, speed)),
-  )
+  const engine =
+    health.power *
+    Math.min(
+      ((2.68 - speed * 0.085) * Math.sqrt(((model.kw / 180) * 8.3) / model.tare)) / (1 + weight * 0.051),
+      (model.kw * 1000) / (mass * Math.max(1, speed)),
+    )
 
   const load = clamp(weight / model.capacity, 0, 1)
   const maxGrip = brakes * (1 - wet * (0.38 + 0.12 * load))
   const corner = speed * speed * Math.abs(curve)
   // Reserve some lateral force under hard braking. The remaining grip determines
   // how tightly the lorry can turn without running wide.
-  const lateralLimit = (5.7 - 1.55 * load) * (1 - 0.4 * wet)
+  const lateralLimit = (5.7 - 1.55 * load) * (1 - 0.4 * wet) * health.grip
   const reserve = Math.min(corner, 0.55 * lateralLimit)
   const brakeForce = braking * maxGrip * Math.sqrt(1 - (reserve / lateralLimit) ** 2)
   const longitudinal = braking ? brakeForce : throttle ? engine : 0
@@ -496,13 +510,26 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
       break
     }
   monitor(dt, p, job, world, ai, weather, off)
+  const unsafeCondition = (p.vehicleDamage ?? 0) >= enforcementDamage
+  monitorCondition(
+    dt,
+    p,
+    job,
+    world,
+    ai,
+    weather,
+    unsafeCondition,
+    unsafeCondition && (road.d > road.r.w + 1.5 || job.yards.some((y) => y.inside(p.x, p.z))),
+  )
+  const health = vehiclePerformance(p)
+  const broken = unroadworthy(p)
   // Keyboard input turns the steering wheel at a finite rate. Initial
   // take-up gives small corrections, then sustained input winds on lock.
-  const rate = steering ? 1.04 / (1 + 0.038 * speed) : 1.45
+  const rate = (steering ? 1.04 / (1 + 0.038 * speed) : 1.45) * health.steering
   p.steerRate = toward(p.steerRate ?? 0, steering ? steering * rate : 0, dt * (steering ? 4 : 7))
   p.steer = steering ? clamp(p.steer + p.steerRate * dt, -1, 1) : toward(p.steer, 0, rate * dt)
 
-  const brake = keys.has(' ') || p.park || job.wait > 0
+  const brake = keys.has(' ') || p.park || job.wait > 0 || broken
   const towing = p.trailer?.coupled
   const model = p.trailer && !towing ? { ...spec(job), tare: 8.8 } : spec(job)
   const weight = job.loaded && (!p.trailer || towing) ? job.weight : 0
@@ -510,7 +537,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   if (!back || p.v > 0.05) p.rev = 0
   else p.rev += dt
   if (brake || back || off) p.cruise = 0
-  const gas = p.fuel > 0 && (forward || p.cruise > 0)
+  const gas = !broken && p.fuel > 0 && (forward || p.cruise > 0)
   const tyres = tyreResponse(
     speed,
     p.steer,
@@ -519,6 +546,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     brake ? 1 : slowing ? 0.7 : 0,
     gas && (!p.cruise || p.v < p.cruise),
     model,
+    health,
   )
   p.gripLimited = tyres.limited
   p.sideLoad += (tyres.lateral - p.sideLoad) * (1 - Math.exp(-dt * 4.8))
@@ -544,7 +572,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   // Resolve gravity along the road. Mass cancels for gravity, but not
   // for the power-limited driveline, engine drag or service brakes.
   const gravity = -9.81 * Math.sin(pitch)
-  const reverse = p.fuel > 0 && back && p.rev > 0.34
+  const reverse = !broken && p.fuel > 0 && back && p.rev > 0.34
   // A steep descent can outrun the retarder, especially at maximum payload.
   const cruiseRequest = (p.cruise - p.v) * 3 - gravity
   const demand = gas
@@ -562,7 +590,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     if (p.engineLoad > 0) p.engineLoad *= 1 + weight * 0.03 + clamp(-Math.sign(demand) * gravity, 0, 1)
     // Cruise can cut power or use engine braking on a descent.
     const drag = p.cruise ? clamp(-cruiseRequest, 0, 0.55 / (1 + weight * 0.08)) : 0
-    p.v = clamp(was + dt * (gravity + demand - drag), -4.5, 56 * mph)
+    p.v = clamp(was + dt * (gravity + demand - drag), -4.5, 56 * mph * health.speed)
   } else if (was !== 0) {
     const drag = 0.12 + ((0.21 + speed * 0.024) * 8300) / (model.tare * 1000 + weight * 1000)
     const coast = toward(was + gravity * dt, 0, dt * drag)
@@ -624,9 +652,18 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
       else if (speed > 1.4) {
         const loss = Math.min(12, Math.ceil(speed * 0.8))
         if (job.loaded) job.damage = Math.min(75, job.damage + loss)
+        const previously = p.vehicleDamage ?? 0
+        damageTruck(p, loss)
         report(
           'bump',
-          job.loaded ? 'Cargo condition  ' + (100 - job.damage) + '%' : 'Impact • Check your clearance',
+          unroadworthy(p)
+            ? 'Lorry unroadworthy • I for recovery'
+            : previously < enforcementDamage && p.vehicleDamage >= enforcementDamage
+              ? 'Unsafe vehicle • I for repairs'
+              : 'Lorry ' +
+                (100 - p.vehicleDamage) +
+                '% intact' +
+                (job.loaded ? ' • Cargo ' + (100 - job.damage) + '%' : ''),
         )
       }
       p.v = p.cruise = p.acc = 0
@@ -645,6 +682,11 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   }
   if (towing && !p.v) p.trailer.v = 0
   p.metres += Math.abs(p.v) * dt
+  p.serviceKm = (p.serviceKm ?? 0) + (Math.abs(p.v) * dt) / 1000
+  if (broken && Math.abs(p.v) < 0.05) {
+    p.v = 0
+    p.park = true
+  }
   fuelStep(p, job, dt, report)
   const climb = clamp((-gravity * weight) / model.capacity, 0, 1) * p.engineLoad
   // Hold a lower gear under load. Hysteresis prevents hunting at a crest.
@@ -655,7 +697,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     620 +
     (speed - [0, 0, 2, 4, 6.6, 10, 13.4, 17][Math.max(1, p.gear)]) * (p.gear <= 1 ? 326 : 231) +
     p.engineLoad * 210
-  p.rpm = toward(p.rpm, !p.fuel || p.filling ? 0 : Math.min(2580, rpm), dt * 2100)
+  p.rpm = toward(p.rpm, !p.fuel || p.filling || unroadworthy(p) ? 0 : Math.min(2580, rpm), dt * 2100)
   if (prevGear !== p.gear && p.gear > 1) report('shift')
   const blink = job.clock % 0.72 < 0.36 ? p.indicator : 0
   if (blink !== p.blink && p.indicator) report('tick')

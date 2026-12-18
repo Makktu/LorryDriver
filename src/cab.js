@@ -1,5 +1,12 @@
 import { duration } from './journey.js'
 import { fuelColour, litres } from './fuel.js'
+import {
+  condition,
+  conditionColour,
+  enforcementDamage,
+  serviceInterval,
+  unroadworthy,
+} from './maintenance.js'
 import { pivots, windscreen } from './rain.js'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -97,7 +104,11 @@ function cluster(screen, { p, weather, job }) {
     36,
   )
   legend(g, p.limit + ' mph', 600, 65, 28, mph > p.limit + 0.5 ? '#ff5757' : '#ffbc59')
-  if (p.gripLimited || p.unstable)
+  if (unroadworthy(p)) legend(g, 'UNROADWORTHY', 540, 119, 26, '#ff5757')
+  else if ((p.vehicleDamage ?? 0) >= enforcementDamage)
+    legend(g, 'REPAIR REQUIRED', 540, 119, 25, '#ff5757')
+  else if ((p.serviceKm ?? 0) >= serviceInterval) legend(g, 'SERVICE DUE', 540, 119, 29, '#ffbc59')
+  else if (p.gripLimited || p.unstable)
     legend(g, p.unstable ? 'SLOW DOWN' : 'LOW GRIP', 540, 119, 33, '#ffbc59')
   else {
     legend(g, (p.metres / 1000).toFixed(1) + ' km', 489, 119, 29)
@@ -113,6 +124,13 @@ function cluster(screen, { p, weather, job }) {
   legend(g, litres(p.fuel), 586, 325, 41, colour)
   g.fillStyle = colour
   g.fillRect(430, 351, p.fuel * 2.2, 6)
+  const health = conditionColour(p)
+  g.fillStyle = '#142029'
+  g.fillRect(430, 366, 220, 49)
+  legend(g, 'LORRY', 478, 387, 24, health)
+  legend(g, Math.round(condition(p)) + '%', 586, 387, 31, health)
+  g.fillStyle = health
+  g.fillRect(430, 406, condition(p) * 2.2, 6)
   for (const k of [-1, 1])
     legend(g, k === 1 ? '➜' : '⬅', 540 + k * 211, 49, 55, p.blink === k ? '#59ff76' : '#22302a')
   screen.tex.needsUpdate = true
@@ -463,6 +481,7 @@ export function createCab() {
     mirrors.push({ target, rear, k })
   }
   let last = -1,
+    satTime = -1,
     mirrorTime = -1
   function render(renderer, exterior, state, yaw, pitch) {
     const { p, job, weather: w } = state
@@ -473,20 +492,27 @@ export function createCab() {
     back.color.set(w.day < 0.25 ? 0xffaf72 : 0xfff6ed)
     sat.mat.color.setScalar(0.64 + 0.36 * w.day)
     drops(renderer, w, p)
-    eye.fov = Math.min(96, Math.max(69, (Math.atan(1.18 / (innerWidth / innerHeight)) * 360) / Math.PI))
-    eye.aspect = innerWidth / innerHeight
-    eye.updateProjectionMatrix()
+    const aspect = innerWidth / innerHeight
+    const fov = Math.min(96, Math.max(69, (Math.atan(1.18 / aspect) * 360) / Math.PI))
+    if (eye.aspect !== aspect || eye.fov !== fov) {
+      eye.fov = fov
+      eye.aspect = aspect
+      eye.updateProjectionMatrix()
+    }
     eye.rotation.set(pitch, -yaw, p.steer * 0.005, 'YXZ')
     eye.position.set(Math.sin(yaw) * 0.082, state.cabBob, -0.045 * (1 - Math.cos(yaw)))
     // Gentle around centre, with the original full travel at lock. Visual only.
     wheel.rotation.z = -8.4 * p.steer * (0.23 + 0.77 * p.steer * p.steer)
     if (job.clock - last > 0.045 || job.clock < last || last < 0) {
       cluster(instruments, state)
-      navigation(sat, state)
       last = job.clock
     }
+    if (job.clock - satTime > 0.1 || job.clock < satTime || satTime < 0) {
+      navigation(sat, state)
+      satTime = job.clock
+    }
     renderer.shadowMap.autoUpdate = false
-    if (job.clock - mirrorTime > 0.046 || job.clock < mirrorTime || mirrorTime < 0) {
+    if (job.clock - mirrorTime > 0.067 || job.clock < mirrorTime || mirrorTime < 0) {
       for (const { target, rear, k } of mirrors) {
         if (k === 1 ? yaw < -0.45 : yaw > -0.24) continue
         const { position, quaternion } = state.chassis

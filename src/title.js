@@ -1,15 +1,6 @@
 import hero from './title.jpg?inline'
-import {
-  createIcons,
-  Play,
-  FolderOpen,
-  Keyboard,
-  ArrowRight,
-  ArrowLeft,
-  Upload,
-  MapPin,
-  Save,
-} from 'lucide'
+import { Play, FolderOpen, Keyboard, ArrowRight, ArrowLeft, Upload, MapPin, Save } from 'lucide'
+import { renderIcons } from './icons.js'
 import { decode, maxSize, slot } from './save.js'
 import { money } from './career.js'
 import './title.css'
@@ -94,7 +85,7 @@ export function titleMenu(state, action, bindings) {
       }
       pending = saved
     }
-    createIcons({ icons: { Play, FolderOpen, Keyboard, ArrowRight, ArrowLeft, Upload, MapPin, Save } })
+    renderIcons(root, { Play, FolderOpen, Keyboard, ArrowRight, ArrowLeft, Upload, MapPin, Save })
     root.scrollTop = 0
   }
   function begin(save) {

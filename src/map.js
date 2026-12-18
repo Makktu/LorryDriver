@@ -45,6 +45,7 @@ for (const [id, name, metres, from, to, points, oneway] of data.roads) {
     (metres === 7.4 && (name.startsWith('Ringway ') || name === 'A4053')) ||
     (from === '1691744886' && to === '605762')
   const r = {
+    index: roads.length,
     railRamp: !!railDecks.profiles[roads.length],
     profile: railDecks.profiles[roads.length] ?? structures.profiles[roads.length],
     kind: structures.classes[roads.length],
@@ -223,52 +224,85 @@ function search(x, z, skip, list) {
 
 // Reverse Dijkstra reuses a destination tree as the lorry moves. The heap
 // and bounded cache avoid all-pairs path storage on large connected networks.
+const nodeIds = Object.keys(graph)
+const nodeIndex = new Map(nodeIds.map((id, i) => [id, i]))
 const trees = new Map()
-export function shortest(start, end, fast = false) {
+let liveRevision = -1
+function destinationTree(end, fast) {
   const live = fast === 'live'
-  const key = (live ? 'live:' + control.revision + ':' : fast ? 'time:' : 'metres:') + end
-  if (!trees.has(key)) {
-    const dist = { [end]: 0 },
-      via = {},
-      heap = [[0, end]]
-    while (heap.length) {
-      const [d, k] = heap[0],
-        last = heap.pop()
-      if (heap.length) {
-        let i = 0
-        while (2 * i + 1 < heap.length) {
-          let c = 2 * i + 1
-          if (heap[c + 1]?.[0] < heap[c][0]) c++
-          if (heap[c][0] >= last[0]) break
-          heap[i] = heap[c]
-          i = c
-        }
-        heap[i] = last
-      }
-      if (d !== dist[k]) continue
-      for (const [from, r] of graph[k]) {
-        if (r.oneway && r.to !== k) continue
-        const next =
-          d + r.len * (fast ? r.cost[+(r.from !== from)] : 1) + (live && r.control ? delay(r) : 0)
-        if (next >= (dist[from] ?? Infinity)) continue
-        dist[from] = next
-        via[from] = { from, to: k, r }
-        let i = heap.length
-        while (i > 0 && heap[(i - 1) >> 1][0] > next) {
-          heap[i] = heap[(i - 1) >> 1]
-          i = (i - 1) >> 1
-        }
-        heap[i] = [next, from]
-      }
-    }
-    if (trees.size >= 12) trees.delete(trees.keys().next().value)
-    trees.set(key, { via, dist })
+  if (live && liveRevision !== control.revision) {
+    for (const key of trees.keys()) if (key.startsWith('live:')) trees.delete(key)
+    liveRevision = control.revision
   }
-  const { via, dist } = trees.get(key)
-  if (!(start in dist)) throw Error('Unconnected road ' + start)
+  const key = (live ? 'live:' + control.revision + ':' : fast ? 'time:' : 'metres:') + end
+  let tree = trees.get(key)
+  if (tree) {
+    trees.delete(key)
+    trees.set(key, tree)
+    return tree
+  }
+  const destination = nodeIndex.get(String(end))
+  if (destination === undefined) throw Error('Unknown road ' + end)
+  // One fixed-width distance and two indices per graph node. Retaining
+  // entire objects for every node in 12 destination trees was expensive.
+  const dist = new Float64Array(nodeIds.length)
+  const nextNode = new Int32Array(nodeIds.length)
+  const nextRoad = new Int32Array(nodeIds.length)
+  dist.fill(Infinity)
+  dist[destination] = 0
+  const heap = [[0, destination]]
+  while (heap.length) {
+    const [d, k] = heap[0],
+      last = heap.pop()
+    if (heap.length) {
+      let i = 0
+      while (2 * i + 1 < heap.length) {
+        let c = 2 * i + 1
+        if (heap[c + 1]?.[0] < heap[c][0]) c++
+        if (heap[c][0] >= last[0]) break
+        heap[i] = heap[c]
+        i = c
+      }
+      heap[i] = last
+    }
+    if (d !== dist[k]) continue
+    const id = nodeIds[k]
+    for (const [from, r] of graph[id]) {
+      if (r.oneway && r.to !== id) continue
+      const source = nodeIndex.get(from)
+      const next =
+        d + r.len * (fast ? r.cost[+(r.from !== from)] : 1) + (live && r.control ? delay(r) : 0)
+      if (next >= dist[source]) continue
+      dist[source] = next
+      nextNode[source] = k
+      nextRoad[source] = r.index
+      let i = heap.length
+      while (i > 0 && heap[(i - 1) >> 1][0] > next) {
+        heap[i] = heap[(i - 1) >> 1]
+        i = (i - 1) >> 1
+      }
+      heap[i] = [next, source]
+    }
+  }
+  if (trees.size >= 12) trees.delete(trees.keys().next().value)
+  tree = { dist, nextNode, nextRoad, destination }
+  trees.set(key, tree)
+  return tree
+}
+function pathFrom(tree, start, fast) {
+  const source = nodeIndex.get(String(start))
+  const cost = tree.dist[source]
+  if (!Number.isFinite(cost)) throw Error('Unconnected road ' + start)
   const path = []
-  for (let k = start; k !== end; k = via[k].to) path.push(via[k])
-  return { path, cost: dist[start], len: fast ? path.reduce((s, e) => s + e.r.len, 0) : dist[start] }
+  for (let k = source; k !== tree.destination;) {
+    const next = tree.nextNode[k]
+    path.push({ from: nodeIds[k], to: nodeIds[next], r: roads[tree.nextRoad[k]] })
+    k = next
+  }
+  return { path, cost, len: fast ? path.reduce((s, e) => s + e.r.len, 0) : cost }
+}
+export function shortest(start, end, fast = false) {
+  return pathFrom(destinationTree(end, fast), start, fast)
 }
 export function makeYards(random = Math.random, layout) {
   // Metres along the imported section and side of road. These are fictional
@@ -422,7 +456,30 @@ export function matchRoad(x, z, heading, previous) {
   m.outside = !best
   return m
 }
-export function route(x, z, yard, heading, level, live = true) {
+// Dense sampling is retained for survey/traversal callers. The live
+// satnav only needs every bend, with dense points near the driver and on
+// elevated road profiles. This keeps long hauls cheap to refresh.
+function routePoints(line, rd, u, v, travelled, compact) {
+  const d = Math.sign(v - u)
+  const push = (s) => line.push([...along(rd, s), liftAt(rd, s)])
+  if (!compact || rd.profile) {
+    for (let s = u; d * (v - s) > 0; s += d * 4) push(s)
+  } else {
+    const reach = Math.min(Math.abs(v - u), Math.max(0, 80 - travelled))
+    const denseEnd = u + d * reach
+    for (let s = u; d * (denseEnd - s) > 0; s += d * 4) push(s)
+    if (denseEnd !== v) {
+      push(denseEnd)
+      // Preserve the exact vertices of the imported road in both directions.
+      for (let i = d > 0 ? 0 : rd.parts.length - 1; i >= 0 && i < rd.parts.length; i += d) {
+        const s = rd.parts[i].s
+        if (d * (s - denseEnd) > 0 && d * (v - s) > 0) push(s)
+      }
+    }
+  }
+  push(v)
+}
+export function route(x, z, yard, heading, level, live = true, compact = false) {
   const match = matchRoad(x, z, heading, level)
   const { r, s, p } = match,
     b = yard.r
@@ -433,7 +490,8 @@ export function route(x, z, yard, heading, level, live = true) {
   for (const i of [r.from, r.to])
     for (const j of [b.from, b.to]) {
       if ((r.oneway && i === r.from) || (b.oneway && j === b.to)) continue
-      const { path, cost } = shortest(i, j, live && control.revision ? 'live' : true),
+      const tree = destinationTree(j, live && control.revision ? 'live' : true),
+        cost = tree.dist[nodeIndex.get(i)],
         u = i === r.from ? 0 : r.len,
         v = j === b.from ? 0 : b.len
       const total =
@@ -441,16 +499,16 @@ export function route(x, z, yard, heading, level, live = true) {
         (live ? delay(r, s, u) : 0) +
         Math.abs(s - u) * r.cost[+(s > u)] +
         Math.abs(v - yard.s) * b.cost[+(v > yard.s)]
-      if (total < best.cost)
-        best = {
-          cost: total,
-          steps: [
-            [r, s, u],
-            ...path.map(({ from, r }) => (from === r.from ? [r, 0, r.len] : [r, r.len, 0])),
-            [b, v, yard.s],
-          ],
-        }
+      if (total < best.cost) best = { cost: total, tree, i, u, v }
     }
+  if (!best.steps)
+    best.steps = [
+      [r, s, best.u],
+      ...pathFrom(best.tree, best.i, true).path.map(({ from, r }) =>
+        from === r.from ? [r, 0, r.len] : [r, r.len, 0],
+      ),
+      [b, best.v, yard.s],
+    ]
   const line = [[...p, undefined, match.lift]],
     turns = []
   let disruption
@@ -493,9 +551,8 @@ export function route(x, z, yard, heading, level, live = true) {
       turns.push({ d: total, a: -0.65, name: 'Ring Road · Exit ' + last.rd.exit })
     else if (last && !rd.slip && last.rd.name !== rd.name && !(last.rd.ring && rd.ring))
       turns.push({ d: total, a: wrap(a - last.a), name: rd.ring ? 'Ring Road' : rd.label })
-    for (let s = u; d * (v - s) > 0; s += d * 4) line.push([...along(rd, s), liftAt(rd, s)])
+    routePoints(line, rd, u, v, total, compact)
     total += Math.abs(v - u)
-    line.push([...along(rd, v), liftAt(rd, v)])
     last = { a: along(rd, v)[2] + (d < 0 ? Math.PI : 0), rd }
   }
   const inYard = yard.inside(x, z)

@@ -349,6 +349,7 @@ kbd {
   bottom: 42%;
 }
 #overlay {
+  z-index: 110;
   background: #08111d85;
   backdrop-filter: blur(6px);
   display: grid;
@@ -738,7 +739,8 @@ h2 {
 .depot-start p {
   font-size: 13px;
 }
-#diesel {
+#diesel,
+#condition {
   position: absolute;
   left: var(--pad);
   bottom: calc(var(--pad) + 205px);
@@ -753,34 +755,413 @@ h2 {
   background: #0c1929ed;
   border: 1px solid #ffffff40;
 }
-#diesel span {
+#condition {
+  left: calc(var(--pad) + 153px);
+}
+#diesel span,
+#condition span {
   font-size: 11px;
   letter-spacing: 0.12em;
   font-weight: 700;
   color: #e0ebef;
 }
-#diesel i {
+#diesel i,
+#condition i {
   height: 5px;
   grid-column: 1/-1;
   border-radius: 3px;
   background: linear-gradient(90deg, currentColor var(--tank), #3b4855 var(--tank));
 }
-#diesel.critical {
+#diesel.critical,
+#condition.critical {
   border-color: #ff493c;
   background: #470e11;
 }
-.cabin #job:has(.express-clock) ~ #diesel {
+.cabin #job:has(.express-clock) ~ :is(#diesel, #condition) {
   top: calc(var(--pad) + 151px);
 }
-.cabin #diesel {
+.cabin :is(#diesel, #condition) {
   top: calc(var(--pad) + 130px);
   bottom: auto;
 }
 @media (max-height: 560px), (max-width: 760px) {
-  #diesel {
+  #diesel,
+  #condition {
     bottom: calc(var(--pad) + 146px);
     font-size: 13px;
     padding: 5px 9px;
+  }
+  #condition {
+    left: calc(var(--pad) + 122px);
+  }
+}
+.modal.workshop-sheet {
+  width: min(540px, 91vw);
+  max-height: none;
+  overflow: visible;
+  padding: 24px;
+  background: linear-gradient(160deg, #22374a, #101923 65%);
+}
+.workshop-location {
+  margin: -10px 0 16px;
+}
+.workshop-condition {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 12px;
+  border: 1px solid var(--edge);
+  background: #0d1924;
+  border-radius: 11px;
+  padding: 14px;
+  margin-bottom: 13px;
+}
+.workshop-condition > div {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.workshop-condition strong {
+  font:
+    700 34px/1 'Barlow Condensed',
+    Barlow,
+    sans-serif;
+  color: var(--condition);
+}
+.workshop-condition i {
+  grid-column: 1/-1;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--condition) var(--health), #42576a var(--health));
+}
+.workshop-condition b {
+  color: var(--condition);
+}
+.workshop-condition span {
+  color: var(--dim);
+  font-size: 13px;
+  text-align: right;
+}
+.workshop-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.workshop-option h3 {
+  margin: 0 0 3px;
+  font-size: 19px;
+}
+.workshop-option p {
+  font-size: 13px;
+  line-height: 1.3;
+}
+.workshop-option button {
+  min-width: 95px;
+  white-space: nowrap;
+}
+.workshop-option button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.workshop-balance {
+  display: flex;
+  justify-content: space-between;
+  font-size: 17px;
+  margin-top: 17px;
+}
+.workshop-balance strong {
+  color: var(--gold);
+}
+.workshop-note {
+  margin: 9px 0 12px;
+}
+.modal.finance-sheet {
+  width: min(1080px, 94vw);
+  max-height: none;
+  overflow: visible;
+  padding: 24px;
+  background: linear-gradient(135deg, #1a2b3d, #101923 62%);
+}
+.finance-sheet header {
+  margin-bottom: 16px;
+}
+.finance-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.finance-summary > div {
+  min-width: 0;
+  padding: 13px 15px;
+  background: #0b1520b8;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.finance-summary small,
+.finance-summary span {
+  display: block;
+  color: #b9c8d6;
+}
+.finance-summary strong {
+  display: block;
+  font:
+    700 clamp(25px, 3vw, 35px)/1.05 'Barlow Condensed',
+    Barlow,
+    sans-serif;
+  color: var(--gold);
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.finance-summary span {
+  font-size: 12px;
+}
+.finance-tabs {
+  margin: 16px 0 12px;
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: 8px;
+}
+.finance-tabs button {
+  min-width: 106px;
+  padding: 8px 18px;
+}
+.finance-tabs [aria-pressed='true'] {
+  color: var(--gold);
+  background: #344454;
+}
+.finance-columns {
+  display: grid;
+  grid-template-columns: 1.06fr 1fr;
+  gap: 22px;
+  align-items: start;
+}
+.finance-section {
+  min-width: 0;
+}
+.finance-section > h3 {
+  margin: 0 0 9px;
+  font-size: 20px;
+  color: #e4edf6;
+}
+.loan-offers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.loan-offer,
+.active-loan,
+.loan-empty {
+  background: #0b1622bd;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 12px;
+  min-width: 0;
+}
+.loan-offer small,
+.active-loan small {
+  color: #a4b8ca;
+}
+.loan-offer h3,
+.active-loan h3 {
+  font:
+    700 27px/1.08 'Barlow Condensed',
+    Barlow,
+    sans-serif;
+  color: var(--gold);
+  margin: 5px 0 9px;
+}
+.loan-offer h3 {
+  font-size: 32px;
+}
+.loan-terms {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 12px;
+  font-size: 13px;
+  color: #bdcbd8;
+}
+.loan-terms span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.loan-terms b {
+  color: #edf3fa;
+  white-space: nowrap;
+}
+.loan-offer button {
+  width: 100%;
+  padding: 9px;
+  white-space: nowrap;
+}
+.finance-sheet button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.active-loans {
+  display: grid;
+  gap: 9px;
+}
+.active-loan header {
+  margin: 0 0 6px;
+  justify-content: space-between;
+  gap: 10px;
+}
+.active-loan h3 {
+  margin-bottom: 2px;
+}
+.active-loan h3 span,
+.loan-days {
+  font:
+    600 13px Barlow,
+    sans-serif;
+  color: #c0d0de;
+}
+.loan-days {
+  text-align: right;
+}
+.loan-track {
+  height: 5px;
+  border-radius: 3px;
+  background: #3a4b5c;
+  overflow: hidden;
+}
+.loan-track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #72e4c0;
+}
+.loan-payment {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 10px;
+  margin: 8px 0;
+  color: #d6e2ee;
+  font-size: 13px;
+}
+.loan-payment strong {
+  color: #ffdc88;
+  font-size: 19px;
+}
+.loan-payment small {
+  grid-column: 1/-1;
+  font-size: 12px;
+}
+.loan-extras {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 10px;
+}
+.loan-extras label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  color: #c7d7e3;
+}
+.loan-extras input {
+  width: 100%;
+  min-width: 65px;
+  max-width: 120px;
+  border: 1px solid var(--edge);
+  background: #25374a;
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: white;
+  font: inherit;
+}
+.loan-extras button {
+  padding: 7px 15px;
+}
+.loan-empty {
+  padding: 18px;
+  min-height: 180px;
+}
+.loan-empty h3 {
+  color: var(--gold);
+  margin: 0 0 8px;
+}
+.loan-empty p + p {
+  margin-top: 8px;
+}
+.finance-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+  text-align: right;
+}
+.finance-table th:first-child {
+  text-align: left;
+}
+.finance-table th,
+.finance-table td {
+  padding: 6px 7px;
+  border-bottom: 1px solid #ffffff12;
+}
+.finance-table th {
+  color: #c0cdd8;
+  font-weight: 500;
+}
+.finance-table thead th {
+  color: #9bb5ca;
+  font-weight: 700;
+}
+.finance-table td {
+  white-space: nowrap;
+}
+.finance-table tfoot {
+  font-weight: 700;
+  font-size: 16px;
+}
+.finance-sheet .negative {
+  color: #ff9787;
+}
+.finance-sheet .positive {
+  color: #84e5b8;
+}
+.finance-day {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: #0b1622bd;
+  border-bottom: 1px solid #ffffff12;
+  color: #cbd8e4;
+}
+.finance-section .history-title {
+  margin-top: 19px;
+}
+.finance-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  border-top: 1px solid var(--edge);
+  padding-top: 13px;
+  margin-top: 15px;
+}
+.finance-footer p {
+  font-size: 14px;
+}
+.finance-footer button {
+  min-width: 105px;
+}
+@media (max-width: 700px) {
+  .finance-sheet {
+    font-size: 13px;
+  }
+  .finance-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .finance-columns {
+    grid-template-columns: 1fr;
   }
 }
 .dev-save {
@@ -1385,7 +1766,8 @@ h2 {
   white-space: nowrap;
   padding: 11px 18px;
 }
-#yard-route {
+#yard-route,
+#garage-route {
   font: inherit;
   padding: 8px 12px;
   border: 1px solid var(--edge);
@@ -1393,6 +1775,9 @@ h2 {
   background: #223346;
   border-radius: 8px;
   max-width: 55%;
+}
+#garage-route {
+  max-width: 180px;
 }
 .dev-tools {
   justify-content: space-between;

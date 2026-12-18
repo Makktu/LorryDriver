@@ -4,11 +4,19 @@ import { couple, parked, dock, guide } from './artic.js'
 import { fleet, trade, spec } from './fleet.js'
 import { overlaps } from './traffic.js'
 import { collide } from './sim.js'
-import { advanceDay, post, recoveryCharge, money } from './career.js'
+import { advanceDay, post, recoveryCharge, money, borrow, repayLoan } from './career.js'
 import { titleMenu } from './title.js'
 import { snapshot, decode, restore } from './save.js'
 import { trains } from './trains.js'
 import { nearestPump, refuel, pumpAt } from './fuel.js'
+import {
+  garageAt,
+  garageFor,
+  nearestGarage,
+  maintain,
+  towToGarage,
+  unroadworthy,
+} from './maintenance.js'
 import * as T from 'three'
 import { Climate, TOWN_RATE, ROAD_RATE } from './climate.js'
 import { lighting } from './lighting.js'
@@ -92,6 +100,7 @@ const weather = new Climate(),
   rain = rainfall(scene)
 control.set('Auto', p)
 const job = new Dispatch(yards, report)
+let navCache
 const state = {
   ai,
   p,
@@ -114,7 +123,28 @@ function directions(stop = state.stop) {
   const target = stop ?? job.target
   if (!target)
     return { line: [], dist: 0, motorways: [], road: matchRoad(p.x, p.z, p.a, p.lift).r.label }
-  const nav = route(p.x, p.z, target, p.a, p.lift)
+  // The player can spend minutes parked at traffic lights or loading bays.
+  // Keep that route geometry until position, destination or road rules change.
+  if (
+    !navCache ||
+    navCache.target !== target ||
+    navCache.revision !== control.revision ||
+    navCache.x !== p.x ||
+    navCache.z !== p.z ||
+    navCache.a !== p.a ||
+    navCache.lift !== p.lift
+  ) {
+    navCache = {
+      target,
+      revision: control.revision,
+      x: p.x,
+      z: p.z,
+      a: p.a,
+      lift: p.lift,
+      route: route(p.x, p.z, target, p.a, p.lift, true, true),
+    }
+  }
+  const nav = navCache.route
   nav.stop = stop
   nav.seconds = driveTime(nav.timing, weather, job.loaded ? job.weight : 0, spec(job).artic)
   if (job.free && !stop) startBooking(job, target, nav.seconds)
@@ -288,7 +318,7 @@ function recover() {
   return false
 }
 function openBoard(from, initial = false, mapView) {
-  const approach = route(p.x, p.z, from, p.a, p.lift)
+  const approach = route(p.x, p.z, from, p.a, p.lift, true, true)
   const travel = driveTime(approach.timing, weather, 0, spec(job).artic)
   state.board = job.board(from, weather, travel)
   state.board.distance = approach.dist
@@ -314,6 +344,69 @@ function action(key, choice) {
     if (state.deliverySettled && ['next-jobs', 'enter'].includes(key)) {
       state.delivery = null
       return openBoard(job.from)
+    }
+    return
+  }
+  if (state.pause === 'finance') {
+    if (['escape', 'finance', 'o'].includes(key)) return pause(state.financeBack ?? 'menu')
+    if (key === 'finance-loans' || key === 'finance-statement') {
+      state.financeTab = key.slice(8)
+      ui.modal('finance')
+    } else if (key.startsWith('borrow-')) {
+      const loan = borrow(job, Number(key.slice(7)))
+      state.financeNotice = loan
+        ? money(loan.amount) + ' credited. First repayment on Day ' + (job.career.day + 1) + '.'
+        : 'This loan is outside your current credit limit.'
+      if (loan) sound.play('paid')
+      ui.modal('finance')
+    } else if (key === 'pay-loan') {
+      state.financeNotice =
+        choice && repayLoan(job, choice.id, choice.amount)
+          ? money(choice.amount) + ' repaid towards loan principal.'
+          : 'Enter an amount within your available cash and remaining loan balance.'
+      ui.modal('finance')
+    }
+    return
+  }
+  if (
+    ['finance', 'o'].includes(key) &&
+    ['', 'menu', 'map', 'dealer', 'workshop'].includes(state.pause) &&
+    !job.failed
+  ) {
+    state.financeBack = state.pause
+    state.financeTab = 'loans'
+    state.financeNotice = null
+    return pause('finance')
+  }
+  if (state.pause === 'workshop') {
+    if (key === 'escape') {
+      state.workshop = null
+      state.workshopNotice = null
+      return pause('')
+    }
+    if (key === 'tow-garage' && state.workshop?.recovery) {
+      if (!towToGarage(p, job, state.workshop)) return
+      state.stop = state.workshop.garage
+      state.workshop = { garage: state.stop }
+      state.workshopNotice = 'Recovered to the workshop. Select repair to restore roadworthiness.'
+      state.nav = directions()
+      camHeading = p.a
+      head = headPitch = orbit = tilt = signalAngle = 0
+      navTimer = 0
+      pausedFrame = false
+      pause('workshop')
+      return
+    }
+    if (['repair-truck', 'service-truck', 'both-truck'].includes(key)) {
+      if (maintain(p, job, key.split('-')[0], yards)) {
+        state.workshopNotice =
+          key === 'service-truck' ? 'Service complete.' : 'Repair complete. Roadworthy again.'
+        if (!unroadworthy(p) && state.stop?.garage) state.stop = null
+        state.nav = directions()
+        navTimer = 0
+        sound.play('paid')
+        ui.modal('workshop')
+      }
     }
     return
   }
@@ -347,6 +440,8 @@ function action(key, choice) {
   if (key === 'restore' && ['menu', 'title'].includes(state.pause)) {
     restore(state, choice)
     state.receipt = state.delivery = null
+    state.workshop = state.workshopNotice = null
+    state.financeBack = state.financeNotice = null
     syncTruck()
     state.overhead = false
     state.started = true
@@ -364,8 +459,7 @@ function action(key, choice) {
     return
   }
   if (key === 'credit' && state.pause === 'menu') {
-    job.earnings += 100000
-    job.career.opening += 100000
+    post(job, 'developer', 100000)
     ui.modal('menu')
     return
   }
@@ -431,6 +525,14 @@ function action(key, choice) {
     ui.modal('map')
     return
   }
+  if (key === 'garage-route' && state.pause === 'map') {
+    const garage = garageFor(yards[Number(choice)])
+    if (!garage) return
+    state.stop = garage
+    state.nav = directions()
+    ui.modal('map')
+    return
+  }
   if (key === 'depot' && state.pause === 'menu') {
     if (!job.startAt(p, yards[choice])) return
     state.stop = null
@@ -464,6 +566,33 @@ function action(key, choice) {
     }
     return
   }
+  if (key === 'i' && ['', 'menu', 'map'].includes(state.pause)) {
+    if (job.wait || p.filling) return report('', 'Finish the current task first')
+    const garage = garageAt(p, yards)
+    if (garage) {
+      if (Math.abs(p.v) > 0.05) return report('', 'Stop in the blue service bay')
+      p.park = true
+      state.workshop = { garage }
+      state.workshopNotice = null
+      return pause('workshop')
+    }
+    if (unroadworthy(p)) {
+      if (Math.abs(p.v) > 0.05) return report('', 'Stop before requesting recovery')
+      const destination = nearestGarage(p, yards)
+      if (!destination) return report('', 'No workshop available')
+      state.workshop = { ...destination, recovery: true }
+      state.workshopNotice = null
+      return pause('workshop')
+    }
+    state.stop = state.stop?.garage ? null : nearestGarage(p, yards)?.garage || null
+    state.nav = directions()
+    navTimer = 0
+    pause('')
+    return report(
+      '',
+      state.stop ? 'HGV service • ' + state.stop.depot.name + ' • I to cancel' : 'Route resumed',
+    )
+  }
   if (key === 'conditions') {
     head = headPitch = 0
     pause('conditions')
@@ -492,6 +621,7 @@ function action(key, choice) {
     return
   }
   if (key === 'r' && !job.wait) {
+    if (unroadworthy(p)) return action('i')
     const found = recover()
     camHeading = p.a
     navTimer = 0
@@ -512,7 +642,7 @@ function action(key, choice) {
   keys.add(key)
   switch (key) {
     case 'n':
-      state.stop = state.stop ? null : nearestPump(p)
+      state.stop = state.stop && !state.stop.garage ? null : nearestPump(p)
       state.nav = directions()
       report('', state.stop ? 'Diesel stop • ' + state.stop.r.name + ' • N to cancel' : 'Route resumed')
       break
@@ -600,7 +730,7 @@ window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !e.repeat) title.back()
     return
   }
-  if (e.target.tagName === 'SELECT' && e.key !== 'Escape') return
+  if (['SELECT', 'INPUT'].includes(e.target.tagName) && e.key !== 'Escape') return
   if (e.ctrlKey || e.altKey || e.metaKey) return
   const k = e.key.toLowerCase()
   if (k === ' ' || k.startsWith('arrow')) e.preventDefault()

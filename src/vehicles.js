@@ -553,7 +553,7 @@ export function traffic(scene, terrain) {
     sync(p, weather) {
       glazingLight.value = 0.05 + 0.95 * weather.day * (1 - weather.cloud * 0.6)
       for (const c of sim.cars) {
-        c.mesh.visible = (c.x - p.x) ** 2 + (c.z - p.z) ** 2 < 218 ** 2
+        c.mesh.visible = !c.idle && (c.x - p.x) ** 2 + (c.z - p.z) ** 2 < 218 ** 2
         if (!c.mesh.visible) continue
         c.updateBus?.(c)
         if (c.police)
@@ -562,10 +562,14 @@ export function traffic(scene, terrain) {
               sim.time() < c.flashUntil && Math.floor(sim.time() * 7) % 2 === i ? 0x72edff : 0x124cc5,
             ),
           )
-        const axle = c.d * 0.65
-        const pose = terrain.vehiclePose(c, axle, axle, c.w * 0.8)
-        c.mesh.position.set(c.x, pose.y + 0.016, c.z)
-        c.mesh.rotation.set(pose.pitch, -c.a, pose.roll, 'YXZ')
+        const prev = c.visualPose
+        if (!prev || prev.x !== c.x || prev.z !== c.z || prev.a !== c.a || prev.lift !== c.lift) {
+          const axle = c.d * 0.65
+          const pose = terrain.vehiclePose(c, axle, axle, c.w * 0.8)
+          c.mesh.position.set(c.x, pose.y + 0.016, c.z)
+          c.mesh.rotation.set(pose.pitch, -c.a, pose.roll, 'YXZ')
+          c.visualPose = { x: c.x, z: c.z, a: c.a, lift: c.lift }
+        }
         c.lamps[3].color.set(weather.autoLights ? 0xfffbe1 : 0xbbbdbb)
         c.lamps[0].color.set(c.blink < 0 ? 0xffdf47 : 0x80411b)
         c.lamps[1].color.set(c.blink > 0 ? 0xffdf47 : 0x80411b)

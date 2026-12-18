@@ -7,8 +7,12 @@ import { readTile } from '../scripts/fixtures.mjs'
 test('old requests cannot repopulate a new neighbourhood and terrain is repeatable', async () => {
   let count = 0
   const delayed = []
-  const load = async (id) => {
-    if (count++ < 6) await new Promise((resolve) => delayed.push(resolve))
+  const signals = []
+  const load = async (id, signal) => {
+    if (count++ < 6) {
+      signals.push(signal)
+      await new Promise((resolve) => delayed.push(resolve))
+    }
     return readTile(id)
   }
   const live = new Set()
@@ -25,8 +29,11 @@ test('old requests cannot repopulate a new neighbourhood and terrain is repeatab
   const stream = createStream([], create, load)
   assert(!stream.update(150, 150))
   assert(!stream.update(...spawn.slice(0, 2)))
-  delayed.forEach((fn) => fn())
+  assert(signals.every((signal) => signal.aborted))
+  // Even an obsolete loader that ignores the abort must not block the new location.
   await stream.warm(...spawn)
+  delayed.forEach((fn) => fn())
+  await new Promise((resolve) => setTimeout(resolve, 0))
   assert(!stream.raw.has('0,0'))
   const original = stream.terrain.height(...spawn)
   await stream.warm(150, 150)
@@ -35,6 +42,31 @@ test('old requests cannot repopulate a new neighbourhood and terrain is repeatab
   assert.equal(stream.terrain.height(...spawn), original)
   assert.equal(live.size, stream.active.size)
   assert(stream.stats.peakData < 60 && stream.stats.released > 10)
+})
+test('compact regional routes retain exact delivery distances, timing and instructions', () => {
+  const ys = makeYards(() => 0.4)
+  const stops = [
+    ys[0],
+    ...['Rugby', 'Nuneaton', 'Bedworth', 'Leamington Spa', 'Hinckley'].map((town) =>
+      ys.find((y) => y.town === town),
+    ),
+    ys[0],
+  ]
+  let densePoints = 0,
+    compactPoints = 0
+  for (let i = 1; i < stops.length; i++) {
+    const { x, z, a } = stops[i - 1]
+    const dense = route(x, z, stops[i], a)
+    const compact = route(x, z, stops[i], a, undefined, true, true)
+    const { line: full, ...result } = dense
+    const { line, ...compactResult } = compact
+    assert.deepEqual(compactResult, result)
+    assert.deepEqual(line.at(-1), full.at(-1))
+    assert(line.every((point) => point.slice(0, 2).every(Number.isFinite)))
+    densePoints += full.length
+    compactPoints += line.length
+  }
+  assert(compactPoints < densePoints * 0.6)
 })
 test('long hauls work in both directions without going against one-way links', () => {
   const ys = makeYards(() => 0)

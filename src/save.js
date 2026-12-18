@@ -1,10 +1,11 @@
 import { premium } from './express.js'
 import { clearance, dock } from './artic.js'
 import { fleet } from './fleet.js'
-import { offences } from './career.js'
+import { offences, maxLoans, statementRows } from './career.js'
 import { matchRoad, makeYards, width, height, district } from './map.js'
 import { start, Dispatch } from './sim.js'
 import { stations, pumpAt } from './fuel.js'
+import { garageFor } from './maintenance.js'
 import { crossings, lines } from './railway.js'
 import { Climate, lampModes, wipeModes, weatherModes, ROAD_RATE, TOWN_RATE } from './climate.js'
 import { controlModes } from './control.js'
@@ -46,7 +47,8 @@ export function snapshot({ p, job, yards, weather, control, cab, sound, stop, ai
       trailer: p.trailer ?? null,
       cab,
       muted: sound.muted,
-      station: stop ? stations.indexOf(stop) : null,
+      station: stop && !stop.garage ? stations.indexOf(stop) : null,
+      workshop: stop?.garage ? stop.depot.i : null,
       depots: yards.map((y) => y.name),
       job: {
         from: job.from.i,
@@ -129,6 +131,73 @@ function readFields(source, defaults) {
   )
 }
 
+function readBank(c, career) {
+  for (const key of [
+    'loanBorrowed',
+    'loanPrincipal',
+    'loanInterest',
+    'overdraftInterest',
+    'developer',
+  ]) {
+    check(c[key] === undefined || (Number.isSafeInteger(c[key]) && c[key] >= 0))
+    career[key] = c[key] ?? 0
+  }
+  if (c.loans !== undefined) {
+    check(Array.isArray(c.loans) && c.loans.length <= maxLoans)
+    career.loans = c.loans.map((source) => {
+      const loan = {}
+      for (const key of [
+        'id',
+        'amount',
+        'remaining',
+        'term',
+        'rate',
+        'instalment',
+        'openedDay',
+        'paidDays',
+      ]) {
+        check(Number.isSafeInteger(source?.[key]))
+        loan[key] = source[key]
+      }
+      check(loan.id > 0 && loan.amount > 0 && loan.amount <= 150000)
+      check(loan.remaining > 0 && loan.remaining <= loan.amount)
+      check(loan.term > 0 && loan.term <= 365 && loan.rate > 0 && loan.rate <= 500)
+      check(loan.instalment > 0 && loan.instalment <= loan.amount * 1.05 + 1)
+      check(loan.openedDay > 0 && loan.openedDay <= career.day)
+      check(
+        loan.paidDays >= 0 && loan.paidDays < loan.term && loan.paidDays === career.day - loan.openedDay,
+      )
+      return loan
+    })
+    check(new Set(career.loans.map((loan) => loan.id)).size === career.loans.length)
+  }
+  career.loanSequence = c.loanSequence ?? 1
+  check(Number.isSafeInteger(career.loanSequence) && career.loanSequence > 0)
+  check(career.loans.every((loan) => loan.id < career.loanSequence))
+  check(
+    career.loanBorrowed - career.loanPrincipal ===
+      career.loans.reduce((sum, loan) => sum + loan.remaining, 0),
+  )
+  if (c.daily !== undefined) {
+    check(c.daily && typeof c.daily === 'object' && !Array.isArray(c.daily))
+    const keys = new Set(statementRows.map(([key]) => key))
+    for (const [key, amount] of Object.entries(c.daily)) {
+      check(keys.has(key) && Number.isSafeInteger(amount))
+      career.daily[key] = amount
+    }
+  }
+  if (c.history !== undefined) {
+    check(Array.isArray(c.history) && c.history.length <= 14)
+    let previous = 0
+    career.history = c.history.map((entry) => {
+      check(Number.isSafeInteger(entry?.day) && entry.day > previous && entry.day < career.day)
+      check(Number.isSafeInteger(entry.opening) && Number.isSafeInteger(entry.closing))
+      previous = entry.day
+      return { day: entry.day, opening: entry.opening, closing: entry.closing }
+    })
+  }
+}
+
 // Finish validation and re-create the dispatch board before touching live state.
 export function decode(text, state) {
   check(typeof text === 'string' && text.length <= maxSize)
@@ -139,7 +208,10 @@ export function decode(text, state) {
       typeof s.savedAt === 'string' &&
       Number.isFinite(Date.parse(s.savedAt)),
   )
-  const p = readFields(s.truck, truckDefaults)
+  const p = readFields(
+    { ...s.truck, vehicleDamage: s.truck?.vehicleDamage ?? 0, serviceKm: s.truck?.serviceKm ?? 0 },
+    truckDefaults,
+  )
   number(p.x, 0, width)
   number(p.z, 0, height)
   check(
@@ -149,6 +221,8 @@ export function decode(text, state) {
     ),
   )
   number(p.fuel, 0, 100)
+  number(p.vehicleDamage, 0, 100)
+  number(p.serviceKm)
   number(p.v, -5, 30)
   number(p.cruise, 0, 30)
   number(p.rpm, 0, 3000)
@@ -159,10 +233,15 @@ export function decode(text, state) {
   number(p.fillCost, 0, 155)
   number(p.fillStart, 0, 100)
   check(!p.filling || (p.park && p.v === 0 && p.fillStart <= p.fuel && pumpAt(p)))
-  const stop = s.station === null ? null : index(s.station, stations)
+  let stop = s.station === null ? null : index(s.station, stations)
   const layout = list(s.depots, state.yards.length)
   const yards = makeYards(undefined, layout)
   check(yards.every((y, i) => y.name === layout[i]))
+  if (s.workshop != null) {
+    check(!stop)
+    stop = garageFor(index(s.workshop, yards))
+    check(stop)
+  }
   const j = s.job,
     from = index(j.from, yards)
   check(
@@ -202,11 +281,12 @@ export function decode(text, state) {
       job.career[key] = c[key]
     }
     // Recovery charges arrived later; older saves have none.
-    for (const key of ['recovery', 'recoveries']) {
+    for (const key of ['recovery', 'recoveries', 'maintenance']) {
       check(c[key] === undefined || (Number.isSafeInteger(c[key]) && c[key] >= 0))
       job.career[key] = c[key] ?? 0
     }
     check(c.day >= 1)
+    readBank(c, job.career)
     if (c.last) {
       const { kind, amount, day } = c.last
       check(typeof kind === 'string' && Object.hasOwn(offences, kind))

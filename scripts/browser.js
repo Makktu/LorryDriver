@@ -15,7 +15,7 @@ try {
     console.error(e)
   })
   page.on('console', (m) => {
-    if (m.type() === 'error') {
+    if (m.type() === 'error' || m.text().includes('icon name was not found')) {
       errors.push(m.text().slice(0, 500))
       console.error(errors.at(-1))
     }

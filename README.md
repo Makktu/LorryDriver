@@ -14,7 +14,26 @@ Press **M** and choose **Streets only** to inspect the street network and buildi
 
 Delivery pay after damage, diesel, roadside fuel callouts, pedestrian penalties and police fines all affect one running balance. You can go into debt and work it off. Midnight resets only the daily net. Press **Esc** to see that figure, your career totals and the last ticket. Older saves retain cash and job count, with new accounting starting on import.
 
-Marked patrols flash their blue lights when they witness an offence. Their view depends on distance, direction, weather, buildings, tall vehicles and bridge levels. The fictional fines are £65 for speeding, £120 for crossing a red light, £150 for going the wrong way on a motorway or hitting a closed railway barrier, and £180 for a vehicle collision. Each adds 2% of your positive balance, rounded down to whole pounds. Continuous speeding is charged once until you drive legally for two seconds.
+Marked patrols flash their blue lights when they witness an offence. Their view depends on distance, direction, weather, buildings, tall vehicles and bridge levels. The fictional fines are £95 for speeding, £180 for crossing a red light, £225 for going the wrong way on a motorway, £250 for hitting a closed railway barrier, and £275 for a vehicle collision. Each adds 2% of your positive balance, rounded down to whole pounds. Continuous speeding is charged once until you drive legally for two seconds.
+
+## Career banking
+
+Press **O** or open **Esc → Finances & bank loans**. The dealership and workshops also link to banking. Starting borrowing capacity is £18,000, growing by £1,000 for each £1,250 of completed delivery revenue up to £150,000, rounded down. Up to three loans can run at once. All interest rates are fictional game-day rates.
+
+| Loan | Advance | Term | Daily interest rate |
+| --- | ---: | ---: | ---: |
+| Workshop | £2,500 | 6 days | 1.8% |
+| Regional upgrade | £15,000 | 10 days | 1.35% |
+| Fleet expansion | £35,000 | 14 days | 1.1% |
+| Artic finance | £75,000 | 18 days | 0.95% |
+
+Loans credit the cash account immediately. At each midnight the bank charges interest on the outstanding principal and collects the daily instalment. You can use spare cash for extra repayments without a fee. Mandatory repayments can take the balance below zero, and the previous day's overdrawn closing balance incurs 0.5% daily interest. The statement shows today's cash flow, career totals and recent closing balances. Loans, repayments and statements are included in manual saves. The developer **T** time skip also processes any midnight crossed.
+
+## Vehicle condition and servicing
+
+Impacts damage the lorry even when driving empty. Engine power, maximum speed, steering response and braking progressively deteriorate. The LORRY gauge and cab instruments show condition. At 60% condition or below, each passing police patrol that sees the unsafe vehicle can issue a £300 fine plus the usual balance surcharge. At 20% condition or below the drivetrain shuts down and the lorry must stop.
+
+Press **I** to route to the nearest HGV workshop, or choose a workshop from the regional map. Workshops have blue service bays beside the loading bays at 23 freight depots across the region. Stop in the marked bay and press **I** to open repair and routine service quotes. Repairs restore collision damage. Routine service clears wear from mileage, with a gameplay service interval of 150 km. Both are billed even if they take your balance below zero. If the lorry breaks down, stop and press **I** to request paid recovery to a workshop. Recovery keeps the active job and any coupled trailer. Condition and service mileage are saved with the vehicle, and damaged lorries have lower trade-in credit.
 
 ## Lorry dealership
 
@@ -46,7 +65,7 @@ Press **Esc** to open **Developer · Save game**. Saving and loading are manual.
 - **Download JSON** exports the current drive to a dated file and leaves the local slot alone. Use this for backups or to move a drive to another computer.
 - **Load** offers the browser slot or a JSON file from a compatible build. Loading from the pause menu stays paused until you resume. Loading from the title screen starts driving immediately. Importing a file does not overwrite the browser slot.
 
-The save includes the depot layout, offers, empty driving and any depot waypoint, current job and cargo, balance, lorry and fuel, camera mode, weather, time, diesel detour, motorway incidents and railway timings. Surrounding traffic and pedestrians repopulate. Use JSON if the browser denies local storage or when switching between the hosted and standalone versions.
+The save includes the depot layout, offers, empty driving and any depot waypoint, current job and cargo, balance, lorry condition, service mileage and fuel, camera mode, weather, time, diesel or workshop detour, motorway incidents and railway timings. Surrounding traffic and pedestrians repopulate. Use JSON if the browser denies local storage or when switching between the hosted and standalone versions.
 
 ## Developer depot starts
 
@@ -107,6 +126,8 @@ For upgrade testing, **Esc → Developer → +£100,000** adds cash per click wi
 | E | Load or unload |
 | N | Route to diesel or return to job |
 | P | Start or stop refuelling, or request roadside diesel when empty |
+| I | Route to workshop, use the service bay or request breakdown recovery |
+| O | Finances and bank loans |
 | C | Switch cab and follow cameras |
 | Mouse in the cab | Move towards either edge to look out of the corresponding side window. Move back to the middle or press Q to face ahead |
 | Drag | Look around horizontally and vertically in the cab or orbit the follow camera. Release to recentre |
@@ -264,6 +285,8 @@ The [streamer](./src/stream.js) requests independent gzip files from the hosted 
 Scenery starts building within 385 m of a tile, with a one-tile data margin for neighbouring features. The construction loop yields between tasks and aims for 3 ms of work per frame. A single task can exceed this. Tiles beyond 475 m are released, including collision cells, pedestrians, lamps, draw instances and tile-owned GPU resources. If a tile within 170 m is missing, driving waits for it. Failed requests retry. The traffic pool reuses distant vehicles on local routes. These limits bound the driving scene while the graph, full-map overlay and portable archive still grow with coverage.
 
 Run `node scripts/traverse.js --regional` to stream a five-stop loop through all four new towns and back to the start. Run `node scripts/traverse.js` for a scene and eviction test on the Willenhall–Keresley round trip. Run `node scripts/stream-browser.js` with the same browser settings as the browser test below to replay the route in steps of up to 37 cm and render sampled checkpoints. These tests move along the route directly and do not measure full-frame driving speed.
+
+For performance checks, run `node --expose-gc scripts/performance.js` to measure regional route generation, traffic update times and retained memory. With Vite running, `node scripts/perf-browser.js` samples WebGL rendering and resident GPU resource counts in dry and rainy conditions through six towns and back to the starting depot. Its frame timings measure a software-rendered workload.
 
 [Terrain](./src/terrain.js) reduces excessive crossfall from roadside banks on a sparse 2 m grid, retaining the centreline shape. The fictional depot pads are level and blend into the road at their gates. [Surface meshes](./src/surfaces.js), vehicle attitude, cameras, lights and pedestrians share this height field. Buildings have level roofs with extended foundations. The wet reflection uses a local tangent plane. The road builder first limits abrupt drops into bare-earth depressions, then adds the local road profile on elevated surfaces.
 

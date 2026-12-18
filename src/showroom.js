@@ -1,4 +1,4 @@
-import { fleet, quote, spec } from './fleet.js'
+import { fleet, quote, spec, tradeCredit } from './fleet.js'
 import { money } from './career.js'
 import meridian from './rig3.png?inline'
 import titan from './rig4.png?inline'
@@ -19,7 +19,7 @@ export function showroom(root, { job, p }, action) {
  <p>Payload <b>${model.capacity} t</b></p>
  <p>Freight premium <b>+${45 * i}%</b></p>
  <p>List price <b>${money(model.price)}</b></p>
- <div>${owned ? 'Trade-in credit' : cost < 0 ? 'Cash back' : 'Cost to change'} <strong>${owned ? money(model.credit) : money(Math.abs(cost))}</strong></div>
+ <div>${owned ? 'Trade-in credit' : cost < 0 ? 'Cash back' : 'Cost to change'} <strong>${owned ? money(tradeCredit(job, p)) : money(Math.abs(cost))}</strong></div>
  <button data-tier="${i}" ${reason ? 'disabled' : 'class="primary"'}>${owned ? 'Your lorry' : reason || 'Trade in'}</button>
  </article>`
     })
@@ -27,7 +27,7 @@ export function showroom(root, { job, p }, action) {
   root.innerHTML = `<div class="panel modal dealer" role="dialog" aria-modal="true">
  <header class="row"><div><small>Westway · Commercial vehicles</small><h2>Lorry dealership</h2></div><strong>Balance &nbsp; ${money(job.earnings)}</strong><button data-key="menu">Back</button></header>
  <div class="trucks">${cards}</div>
- <div class="deal-footer"><p id="deal-status" role="status">${'Exchange amounts include your ' + current.name + ' trade-in. Stop with an empty lorry to exchange.'}</p><button hidden id="cancel">Cancel</button><button hidden class="primary" id="purchase">Confirm trade</button></div></div>`
+ <div class="deal-footer"><p id="deal-status" role="status">${'Exchange amounts include your ' + current.name + ' trade-in, adjusted for damage. Stop with an empty lorry to exchange.'}</p><button data-key="finance">Bank finance</button><button hidden id="cancel">Cancel</button><button hidden class="primary" id="purchase">Confirm trade</button></div></div>`
   const status = root.querySelector('#deal-status'),
     confirm = root.querySelector('#purchase'),
     cancel = root.querySelector('#cancel')

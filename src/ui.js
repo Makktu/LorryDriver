@@ -2,10 +2,22 @@ import { driveTime, duration, handlingTime, margin } from './journey.js'
 import { expressUntil, countdown } from './express.js'
 import { jobBoard } from './jobs.js'
 import { deliveryScreen } from './delivery.js'
+import { workshopScreen } from './workshop.js'
+import { financeScreen } from './finance.js'
+import { renderIcons } from './icons.js'
+import {
+  condition,
+  conditionColour,
+  enforcementDamage,
+  garageAt,
+  garages,
+  serviceInterval,
+  unroadworthy,
+} from './maintenance.js'
 import { guide, angle } from './artic.js'
 import { spec } from './fleet.js'
 import { showroom } from './showroom.js'
-import { money, offences, losses } from './career.js'
+import { money, offences, losses, outstanding, dailyRepayment } from './career.js'
 import busRoutes from './bus-routes.json' with { type: 'json' }
 import { saveMenu } from './save-menu.js'
 import { pumpAt, fuelColour, price, litres } from './fuel.js'
@@ -17,7 +29,6 @@ import { readChunk } from './stream.js'
 import './ui.css'
 import { weatherModes, wipeModes, lampModes } from './climate.js'
 import {
-  createIcons,
   Package,
   PackageCheck,
   Save,
@@ -128,6 +139,8 @@ export const bind = [
   ['Job board', 'K'],
   ['Route to diesel / cancel', 'N'],
   ['Refuel / stop pump', 'P'],
+  ['Workshop / recovery', 'I'],
+  ['Finances', 'O'],
   ['Cab / follow', 'C'],
   ['Cab look', 'Mouse'],
   ['Centre view', 'Q'],
@@ -159,13 +172,13 @@ export function interfaceUI(state, action) {
  <button class="panel" title="Toggle sound (V)" aria-label="Toggle sound" id="sound" data-key="v"></button>
  <button class="panel" title="Pause and controls (Esc)" aria-label="Pause and controls" data-key="escape">${icon('Pause')}</button>
  </div>
- <button id="diesel" class="panel" data-key="n" title="N • Route to diesel or cancel"><span>DIESEL</span><b id="litres"></b><i></i></button><div id="speed"><canvas id="dial"></canvas><div id="gear"></div><div id="limit" class="limit">30</div></div>
+ <button id="diesel" class="panel" data-key="n" title="N • Route to diesel or cancel"><span>DIESEL</span><b id="litres"></b><i></i></button><button id="condition" class="panel" data-key="i" title="I • Workshop / recovery"><span>LORRY</span><b id="condition-value"></b><i></i></button><div id="speed"><canvas id="dial"></canvas><div id="gear"></div><div id="limit" class="limit">30</div></div>
  <div id="nav" class="panel" title="Open route map (M)" data-key="m"><div class="row" id="turn"></div><canvas id="mini"></canvas><div id="street" class="row"></div></div>
  <button class="panel" id="help" data-key="escape"><span><kbd>W A S D</kbd> Drive</span><span><kbd>C</kbd> Camera</span><span><kbd>M</kbd> Map</span><span><kbd>Esc</kbd> Menu</span></button>
  <div id="hitch" hidden></div><div id="citation" hidden role="status"></div><div id="loss" aria-hidden="true"></div><div id="message"></div><div id="status"></div>
  <div id="touch"><div class="row"><button data-hold="a">${icon('ChevronLeft')}</button><button data-hold="d">${icon('ChevronRight')}</button></div><button data-key="e">Load</button><div class="row"><button data-hold="s">${icon('ArrowDown')}</button><button data-hold="w">${icon('ArrowUp')}</button></div></div>
  <div id="overlay" hidden></div>`
-  const refresh = () => createIcons({ icons })
+  const refresh = () => renderIcons($('ui'), icons)
   refresh()
   $('ui').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-key]')
@@ -184,7 +197,9 @@ export function interfaceUI(state, action) {
   }
   // Fit the complete pause sheet, including expanded save choices.
   const fit = () => {
-    const sheet = $('overlay').querySelector('.pause-sheet,.dealer,.jobs,.delivery-sheet')
+    const sheet = $('overlay').querySelector(
+      '.pause-sheet,.dealer,.jobs,.delivery-sheet,.workshop-sheet,.finance-sheet',
+    )
     if (sheet)
       sheet.style.zoom = Math.min(
         1,
@@ -200,6 +215,16 @@ export function interfaceUI(state, action) {
     if (!mode) return
     if (mode === 'delivery') {
       deliveryScreen(m, state)
+      fit()
+      return
+    }
+    if (mode === 'workshop') {
+      workshopScreen(m, state)
+      fit()
+      return
+    }
+    if (mode === 'finance') {
+      financeScreen(m, state, action)
       fit()
       return
     }
@@ -251,7 +276,7 @@ export function interfaceUI(state, action) {
   <header class="row"><div><small>Westway Logistics &nbsp; / &nbsp; Coventry &amp; Warwickshire</small><h2>${big ? 'Regional route map' : 'Drive paused'}</h2></div><button data-key="escape" title="Close" aria-label="Close">${icon('X')}</button></header>
   ${
     big
-      ? `<div class="row details">${job.free ? `<b>Driving empty</b><select id="yard-route" aria-label="Route to depot"></select><strong>${remaining}</strong>` : `<b>${job.from.name} &nbsp; → &nbsp; ${job.to.name}</b><strong>${money(job.pay)} &nbsp; · &nbsp; ${remaining} to ${state.stop ? 'diesel' : job.stage}</strong>`}</div>
+      ? `<div class="row details">${job.free ? `<b>Driving empty</b><select id="yard-route" aria-label="Route to depot"></select><strong>${remaining}</strong>` : `<b>${job.from.name} &nbsp; → &nbsp; ${job.to.name}</b><strong>${money(job.pay)} &nbsp; · &nbsp; ${remaining} to ${state.stop ? (state.stop.garage ? 'workshop' : 'diesel') : job.stage}</strong>`}</div>
   <div class="mapview"><canvas id="big" aria-label="Regional street and building map"></canvas>
   <button class="layers" aria-pressed="false">Streets only</button>
   <span class="readout" hidden></span>
@@ -269,10 +294,15 @@ export function interfaceUI(state, action) {
  <span>Penalties<b>${money(-job.career.penalties)}</b></span>
  <span>Police fines (${job.career.tickets})<b>${money(-job.career.fines)}</b></span>
  <span>Recoveries (${job.career.recoveries ?? 0})<b>${money(-(job.career.recovery ?? 0))}</b></span>
+ <span>Maintenance<b>${money(-(job.career.maintenance ?? 0))}</b></span>
+ <span>Loan debt<b>${money(outstanding(job))}</b></span>
+ <span>Daily loan payments<b>${money(dailyRepayment(job))}</b></span>
  </div>
  ${job.career.last ? '<p>Last ticket · Day ' + job.career.last.day + ' · ' + offences[job.career.last.kind][0] + ' · −' + money(job.career.last.amount) + '</p>' : ''}
  </section>
+ <button class="dealer-link" data-key="finance"><b>Finances &amp; bank loans</b><span>${money(job.earnings)}</span>${icon('ChevronRight')}</button>
  <button class="dealer-link" data-key="dealer">${icon('Truck')}<b>Lorry dealership</b><span>${spec(job).name} · ${spec(job).capacity} t</span>${icon('ChevronRight')}</button>
+ <button class="dealer-link" data-key="i">${icon('Truck')}<b>Workshop / recovery</b><span>${Math.round(condition(p))}% condition</span>${icon('ChevronRight')}</button>
  <section class="dev-save">
     <div class="row dev-tools"><small>Developer · Save game</small><button data-key="credit">+£100,000</button></div>
     <div class="actions row">
@@ -300,10 +330,25 @@ export function interfaceUI(state, action) {
  <p>${job.free ? 'Choose a depot on the map or drive to any yard. Stop inside and press K for jobs.' : p.trailer ? 'Reverse under the trailer. U couples, E loads. At delivery reverse into the bay, U releases and E unloads.' : 'Follow the yellow route to ' + (state.stop?.name ?? job.target.name) + '. Press E at a loading bay or P beside a diesel pump.'}</p></aside></div>`
   }
   <footer class="drive-footer"><p>${job.count} delivered &nbsp; · &nbsp; ${money(job.earnings)} balance &nbsp; · &nbsp; ${(p.metres / 1000).toFixed(1)} km driven</p>
-  <div class="actions row">${big && !job.loaded && !job.deadline && !job.wait && (!job.free || job.yardAt(p)) ? '<button class="offer" data-key="k">Job board ' + icon('ChevronRight') + '</button>' : ''}${!big ? '<button data-key="conditions">' + icon('Cloud') + 'Weather</button>' : ''}<button data-key="r">${icon('RotateCcw')}Recover</button>
+ <div class="actions row">${
+   big
+     ? '<select id="garage-route" aria-label="Route to workshop"><option value="">Choose workshop</option>' +
+       garages(yards)
+         .map(
+           (g) =>
+             `<option value="${g.depot.i}" ${state.stop === g ? 'selected' : ''}>${g.depot.name}</option>`,
+         )
+         .join('') +
+       '</select>'
+     : ''
+ }${big && !job.loaded && !job.deadline && !job.wait && (!job.free || job.yardAt(p)) ? '<button class="offer" data-key="k">Job board ' + icon('ChevronRight') + '</button>' : ''}${!big ? '<button data-key="conditions">' + icon('Cloud') + 'Weather</button>' : ''}<button data-key="r">${icon('RotateCcw')}Recover</button>
   <button data-key="${big ? 'menu' : 'm'}">${icon(big ? 'Truck' : 'Map')}${big ? 'Controls' : 'Route map'}</button>
   <button data-key="escape" class="primary">${icon('Play')}Resume</button></div></footer></div>`
     refresh()
+    if (big)
+      m.querySelector('#garage-route').onchange = (e) => {
+        if (e.target.value !== '') action('garage-route', e.target.value)
+      }
     if (mode === 'menu') {
       saveMenu(m.querySelector('.dev-save'), state, action)
       const picker = m.querySelector('.depot-start')
@@ -345,14 +390,17 @@ export function interfaceUI(state, action) {
       const c = $('big'),
         w = c.clientWidth,
         h = c.clientHeight
-      const preview = job.free || job.loaded || state.stop ? null : route(job.from.x, job.from.z, job.to)
+      const preview =
+        job.free || job.loaded || state.stop
+          ? null
+          : route(job.from.x, job.from.z, job.to, undefined, undefined, true, true)
       const leg = preview ?? state.nav
       const alert = leg.disruption
       const normal = preview
         ? job.via
         : !state.stop && !job.target
           ? []
-          : route(p.x, p.z, state.stop ?? job.target, p.a, p.lift, false).motorways
+          : route(p.x, p.z, state.stop ?? job.target, p.a, p.lift, false, true).motorways
       const bypassed = normal.filter(
         (ref) => !leg.motorways.includes(ref) && control.active.some((e) => e.r.ref === ref),
       )
@@ -650,6 +698,12 @@ export function interfaceUI(state, action) {
     fuel.classList.toggle('critical', p.fuel <= 10 && job.clock % 1 < 0.52)
     html('litres', litres(p.fuel))
     const station = pumpAt(p)
+    const workshop = garageAt(p, yards)
+    const health = $('condition')
+    health.style.color = conditionColour(p)
+    health.style.setProperty('--tank', condition(p) + '%')
+    health.classList.toggle('critical', unroadworthy(p) && job.clock % 1 < 0.52)
+    html('condition-value', Math.round(condition(p)) + '%')
     const crossing = crossings.find(
       (c) =>
         c.closed &&
@@ -715,6 +769,10 @@ export function interfaceUI(state, action) {
         '<progress max="100" value="' +
         p.fuel +
         '"></progress>'
+    else if (unroadworthy(p))
+      msg = '<kbd>I</kbd> Lorry unroadworthy • ' + (workshop ? 'Repair in workshop' : 'Request recovery')
+    else if (workshop)
+      msg = spd > 0.1 ? 'Stop in the blue service bay' : '<kbd>I</kbd> Repair and service lorry'
     else if (p.park && ['w', 's', 'arrowup', 'arrowdown'].some((key) => state.keys.has(key)))
       msg = 'Parking brake on • Press <kbd>B</kbd> to release'
     else if (station && p.fuel < 99.99)
@@ -741,7 +799,12 @@ export function interfaceUI(state, action) {
           ? '<kbd>Space</kbd> Stop in the bay'
           : '<kbd>E</kbd> ' + (job.loaded ? 'Unload' : 'Load') + ' ' + job.cargo.toLowerCase()
     else if (p.park) msg = '<kbd>B</kbd> Release parking brake'
-    else if (nav.stop && nav.dist < 45) msg = 'Pull under the green diesel canopy'
+    else if (nav.stop && nav.dist < 45)
+      msg = nav.stop.garage ? 'Pull into the blue service bay' : 'Pull under the green diesel canopy'
+    else if ((p.vehicleDamage ?? 0) >= enforcementDamage && !nav.stop?.garage)
+      msg = '<kbd>I</kbd> Unsafe lorry • Police fines • Find a workshop'
+    else if ((p.serviceKm ?? 0) >= serviceInterval && !nav.stop?.garage)
+      msg = '<kbd>I</kbd> Service due • Find a workshop'
     else if (p.fuel <= 10 && !nav.stop) msg = '<kbd>N</kbd> Critical fuel • Find diesel'
     else if (!job.free && nav.dist < 36) msg = 'Stop inside the yellow loading bay'
     else if (p.unstable) msg = 'Excess cornering force • Ease off'
@@ -819,7 +882,8 @@ function overview() {
       return {
         names,
         corridors,
-        paths: paths.map(([id, d]) => ({ pos: id.split(',').map((i) => Number(i) * 250 + 125), d })),
+        paths: new Map(paths),
+        pathCache: new Map(),
         height(x, z) {
           const i = Math.min(stride - 2, Math.floor(x / step)),
             j = Math.min(height / step - 1, Math.floor(z / step))

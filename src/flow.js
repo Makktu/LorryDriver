@@ -289,13 +289,15 @@ export function journey(road, start, reverse, random) {
       const w = Math.max(0, h - Math.abs(j - s))
       if (w) total += w
     }
+    let q = raw(i - Math.ceil(h) + 1)
     for (let j = i - Math.ceil(h) + 1; j <= i + Math.ceil(h); j++) {
-      const q = raw(j),
+      const next = raw(j + 1),
         w = Math.max(0, h - Math.abs(j - s)) / total
       x += w * q.x
       z += w * q.z
-      dx += w * (raw(j + 1).x - q.x)
-      dz += w * (raw(j + 1).z - q.z)
+      dx += w * (next.x - q.x)
+      dz += w * (next.z - q.z)
+      q = next
     }
     const lift = raw(i).lift + (raw(i + 1).lift - raw(i).lift) * (s - i)
     return { x, z, a: Math.atan2(dx, -dz), lift }
