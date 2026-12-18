@@ -25,14 +25,14 @@ test('all roads have limits and UK phases never release both crossing approaches
     60,
   )
 })
-test('traffic stops before the Binley Road line, waits on red and amber and then moves off', () => {
+test('a cautious driver stops before the Binley Road line, waits on red and amber and then moves off', () => {
   const ai = createTraffic(),
     c = ai.cars[0],
     r = roads.find((r) => r.from === '164835811' && r.to === '26095029')
   const line = r.controls.find((e) => e.kind === 'signal' && !e.rev)
   const lane = journey(r, line.s - 37, false, rng(63))
   ai.cars.splice(1)
-  Object.assign(c, lane.sample(0), { lane, length: lane.length, s: 0, v: 10 })
+  Object.assign(c, lane.sample(0), { lane, length: lane.length, s: 0, v: 10, amberDelay: null })
   function advance(seconds) {
     for (let i = 0; i < seconds * 60; i++) ai.update(1 / 60, { x: 0, z: 0, a: 0, v: 0 })
   }
@@ -42,6 +42,40 @@ test('traffic stops before the Binley Road line, waits on red and amber and then
   assert.equal(c.v, 0)
   advance(5)
   assert(c.s > 37)
+})
+test('drivers start gently at different times on red + amber, with some waiting for green', () => {
+  const ai = createTraffic()
+  const cautious = ai.cars.filter((c) => c.amberDelay == null).length / ai.cars.length
+  assert(cautious > 0.08 && cautious < 0.25)
+  const c = ai.cars[0],
+    r = roads.find((r) => r.from === '164835811' && r.to === '26095029')
+  const line = r.controls.find((e) => e.kind === 'signal' && !e.rev)
+  const ready = (46 - line.offset - line.axis * 24 + 96) % 48
+  const p = { x: 0, z: 0, a: 0, v: 0 }
+  ai.cars.splice(1)
+  for (const delay of [0.05, 0.65, null]) {
+    ai.reset(ready - 0.4)
+    const lane = journey(r, line.s - c.d - 0.8, false, rng(63))
+    Object.assign(c, lane.sample(0), {
+      lane,
+      length: lane.length,
+      s: 0,
+      v: 0,
+      idle: false,
+      amberDelay: delay,
+    })
+    let began
+    for (let i = 0; i < 200; i++) {
+      ai.update(0.02, p)
+      if (c.s > 0.01 && began === undefined) began = ai.time() - ready
+      if (ai.time() < ready) assert(c.s < 1e-6)
+      if (ai.time() >= ready && ai.time() < ready + 2) assert(c.v <= 1.8 + 1e-6)
+    }
+    assert(began !== undefined)
+    if (delay === null) assert(began >= 2 && began < 2.4)
+    else assert(began >= delay && began < delay + 0.4)
+    assert(c.s > 0.8)
+  }
 })
 test('roundabout entries give way to the right without reacting to a different deck', () => {
   const e = roads.flatMap((r) => r.controls).find((e) => e.circle && e.kind === 'give_way')
@@ -110,6 +144,19 @@ test('green approach waits for exit space and releases when the queue moves', ()
   assert(trafficRules(c, {}, t, 1).stop < 10)
   tail.v = 5
   assert.equal(trafficRules(c, {}, t, 1).stop, Infinity)
+
+  const ready = (t + 47) % 48
+  c.s = e.t - c.d - 0.8
+  c.v = 0
+  c.amberDelay = 0.1
+  tail.v = 0
+  assert(trafficRules(c, {}, ready, 1).stop < 0.01)
+  tail.v = 5
+  const released = trafficRules(c, {}, ready, 1)
+  assert.equal(released.stop, Infinity)
+  assert.equal(released.cap, 1.8)
+  c.v = 6
+  assert(trafficRules(c, {}, ready, 1).stop < 0.01)
 })
 
 test('standalone lights are push-button crossings that rest on green, and emergency signals are dark', () => {

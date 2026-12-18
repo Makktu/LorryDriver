@@ -86,7 +86,7 @@ test('a witnessed crossing of the Binley Road stop line is fined on red only', (
   const r = roads.find((r) => r.from === '164835811' && r.to === '26095029')
   const line = r.controls.find((c) => c.kind === 'signal' && !c.rev)
   const [x, z, a] = along(r, line.s - 4.2)
-  for (const phase of ['green', 'red']) {
+  for (const phase of ['green', 'amber', 'red', 'ready']) {
     let t = 0
     while (t < 48 && signalState(line, t) !== phase) t++
     const p = { ...start(), x, z, a, v: 6, park: false },
@@ -94,7 +94,20 @@ test('a witnessed crossing of the Binley Road stop line is fined on red only', (
     const ai = { time: () => t, cars: [{ ...car, x: x + 12, z }] }
     drive(0.05, p, new Set(), j, world, ai, noop)
     assert.equal(j.earnings, phase === 'red' ? -120 : 0)
+    assert.equal(j.career.tickets, phase === 'red' ? 1 : 0)
   }
+})
+test('moving across a stop line as red changes to red + amber is not fined', () => {
+  const r = roads.find((r) => r.from === '164835811' && r.to === '26095029')
+  const line = r.controls.find((e) => e.kind === 'signal' && !e.rev)
+  const [x, z, a] = along(r, line.s - 4.2)
+  const ready = (46 - line.offset - line.axis * 24 + 96) % 48
+  const p = { ...start(), x, z, a, v: 6, park: false },
+    j = job()
+  const ai = { time: () => ready - 0.005, cars: [{ ...car, x: x + 12, z }] }
+  drive(0.05, p, new Set(), j, world, ai, noop)
+  assert.equal(j.earnings, 0)
+  assert.equal(j.career.tickets, 0)
 })
 test('vehicle impacts incur a fine only with a witness', () => {
   for (const police of [true, false]) {

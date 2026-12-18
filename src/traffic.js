@@ -534,6 +534,7 @@ export function updateStopLamps(c, dt, speed, blocked) {
 export function createTraffic(terrain) {
   const cars = [],
     random = rng(321),
+    driverRandom = rng(84721),
     types = [
       'car',
       'van',
@@ -548,6 +549,12 @@ export function createTraffic(terrain) {
       'van',
       'car',
     ]
+  // Most drivers anticipate green by a fraction of a second. Give each
+  // driver a stable reaction time, rerolled when the vehicle is recycled.
+  function amberDelay() {
+    const reaction = driverRandom()
+    return reaction < 0.15 ? null : 0.05 + ((reaction - 0.15) / 0.85) * 0.85
+  }
   for (const path of circuits)
     for (const rev of [false, true]) {
       const ids = path.slice(),
@@ -577,6 +584,7 @@ export function createTraffic(terrain) {
           desired:
             { car: 31, estate: 30, van: 28, lorry: 25, bus: 24, bike: 30 }[type] - (id % 5) * 0.52,
           max: speed - random() * 1.4,
+          amberDelay: amberDelay(),
           lane: track,
           length: track.length,
           arrival: 0,
@@ -652,6 +660,7 @@ export function createTraffic(terrain) {
         if (!c) continue
       }
       Object.assign(c, q, {
+        amberDelay: amberDelay(),
         slow: null,
         edge: 0,
         edgeUntil: 0,

@@ -470,17 +470,17 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     else if (road.r.merge && road.r.len - road.s < 180)
       p.motorWarning = 'Joining motorway • Give way to traffic'
   }
-  let red
+  let crossing
+  const signalTime = ai.time?.() ?? job.clock ?? 0
   p.signal = null
   for (const c of road.r.controls)
     if (c.rev === rev && c.kind === 'signal' && !off) {
       const gap = (c.s - road.s) * (rev ? -1 : 1) - ((p.d ?? 4.1) - 0.02)
       if (gap < -1 || gap > 55) continue
-      const light = signalState(c, ai.time?.() ?? job.clock ?? 0)
+      const light = signalState(c, signalTime)
       p.signal = { light, gap }
-      if (p.v > 0 && gap >= 0 && ['red', 'ready'].includes(light) && p.lastLight !== c) {
-        red = { gap, c }
-      } else if (gap > 8 && p.lastLight === c) p.lastLight = null
+      if (gap > 8 && p.lastLight === c) p.lastLight = null
+      if (gap >= 0 && p.lastLight !== c) crossing = { gap, c }
       break
     }
   monitor(dt, p, job, world, ai, weather, off)
@@ -621,8 +621,13 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
       p.gripLimited = false
     } else if (t) p.trailer = t
   }
-  if (red && red.gap < p.v * Math.cos(pitch) * dt) {
-    p.lastLight = red.c
+  const travelled = p.v * Math.cos(pitch) * dt
+  if (
+    crossing &&
+    crossing.gap < travelled &&
+    signalState(crossing.c, signalTime + (crossing.gap / travelled) * dt) === 'red'
+  ) {
+    p.lastLight = crossing.c
     report('bump', 'Red light • Stop behind the line')
     cite('light', p, job, world, ai, weather)
   }

@@ -420,6 +420,22 @@ export function trafficRules(c, p, time, grip) {
       continue
     }
     const gap = d - c.d
+    // The red + amber phase precedes green. Drivers near the head of
+    // the queue may start creeping after their individual reaction delay.
+    // Continue at walking pace until green, even just beyond the line.
+    if (
+      e.kind === 'signal' &&
+      gap >= -4 &&
+      gap <= 3 &&
+      c.v <= 2.4 &&
+      c.amberDelay != null &&
+      signalState(e, time) === 'ready' &&
+      signalState(e, time - c.amberDelay) === 'ready' &&
+      (gap < -0.05 || !exitBlocked(c, e, p))
+    ) {
+      cap = Math.min(cap, 1.8)
+      continue
+    }
     if (gap < -0.05 || gap > (c.v > 14 ? 220 : 75)) {
       if (c.stoppedAt === e) c.stoppedAt = null
       continue
