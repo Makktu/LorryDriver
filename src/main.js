@@ -71,9 +71,12 @@ function syncTruck() {
 const p = start(),
   sound = new Sound(),
   keys = new Set()
-function report(event, notice) {
+function report(event, notice, receipt) {
   sound.play(event)
-  if (event === 'paid') state.receipt = notice
+  if (event === 'paid' && receipt) {
+    state.receipt = notice
+    state.delivery = receipt
+  }
   if (event === 'ticket') {
     state.ticket = notice
     state.ticketUntil = job.clock + 5
@@ -307,6 +310,13 @@ function finishBoard() {
 function action(key, choice) {
   const newGame = key === 'new-game'
   sound.start()
+  if (state.pause === 'delivery') {
+    if (state.deliverySettled && ['next-jobs', 'enter'].includes(key)) {
+      state.delivery = null
+      return openBoard(job.from)
+    }
+    return
+  }
   if (key === 'title' && state.pause === 'menu') return pause('title')
   if (state.pause === 'title') {
     if (key === 'resume' && state.started) return pause('')
@@ -336,6 +346,7 @@ function action(key, choice) {
   }
   if (key === 'restore' && ['menu', 'title'].includes(state.pause)) {
     restore(state, choice)
+    state.receipt = state.delivery = null
     syncTruck()
     state.overhead = false
     state.started = true
@@ -792,8 +803,10 @@ function frame(now) {
       const step = Math.min(left, 1 / 60),
         a = p.a
       job.update(step, p)
-      if (state.receipt) {
-        openBoard(job.from)
+      if (state.delivery) {
+        state.deliveryStarted = null
+        state.deliverySettled = false
+        pause('delivery')
         break
       }
       drive(step, p, keys, job, world, ai, report, weather)

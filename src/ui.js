@@ -1,6 +1,7 @@
 import { driveTime, duration, handlingTime, margin } from './journey.js'
 import { expressUntil, countdown } from './express.js'
 import { jobBoard } from './jobs.js'
+import { deliveryScreen } from './delivery.js'
 import { guide, angle } from './artic.js'
 import { spec } from './fleet.js'
 import { showroom } from './showroom.js'
@@ -183,7 +184,7 @@ export function interfaceUI(state, action) {
   }
   // Fit the complete pause sheet, including expanded save choices.
   const fit = () => {
-    const sheet = $('overlay').querySelector('.pause-sheet,.dealer,.jobs')
+    const sheet = $('overlay').querySelector('.pause-sheet,.dealer,.jobs,.delivery-sheet')
     if (sheet)
       sheet.style.zoom = Math.min(
         1,
@@ -197,6 +198,11 @@ export function interfaceUI(state, action) {
     const m = $('overlay')
     m.hidden = !mode
     if (!mode) return
+    if (mode === 'delivery') {
+      deliveryScreen(m, state)
+      fit()
+      return
+    }
     if (['dealer', 'menu', 'jobs'].includes(mode))
       changes.observe(m, { childList: true, subtree: true, attributeFilter: ['hidden'] })
     if (mode === 'jobs') return jobBoard(m, state)

@@ -310,14 +310,26 @@ export class Dispatch {
       this.report('loaded', 'Loaded • Deliver to ' + this.to.name)
     } else {
       const amount = Math.round(this.pay * (1 - this.damage / 100))
+      const express = this.deadline > 0
+      const receipt = {
+        destination: this.to.name,
+        cargo: this.cargo,
+        weight: this.weight,
+        express,
+        gross: this.pay,
+        damage: this.damage,
+        damageLoss: this.pay - amount,
+        paid: amount,
+        before: this.earnings,
+      }
       this.count++
       post(this, 'income', amount)
-      const express = this.deadline > 0
+      receipt.after = this.earnings
       const last = this.to
       this.prepare(last)
       this.loaded = false
       this.leave(p)
-      this.report('paid', (express ? 'Express delivered  +£' : 'Delivered  +£') + amount)
+      this.report('paid', (express ? 'Express delivered  +£' : 'Delivered  +£') + amount, receipt)
     }
     this.inBay = false
   }

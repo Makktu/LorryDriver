@@ -109,6 +109,10 @@ try {
   assert(r.loaded)
   console.log('pickup', r)
   await page.screenshot({ path: '.checks/bay.jpg' })
+  await page.evaluate(async () => {
+    const { post } = await import('/src/career.js')
+    post(window.demo.job, 'fines', -65)
+  })
   await place(0, 22)
   r = await step(10)
   assert(r.inBay)
@@ -117,6 +121,25 @@ try {
   assert(r.paid > 0)
   assert(!r.loaded)
   console.log('delivery', r)
+  await page.getByRole('dialog', { name: /.+/ }).waitFor()
+  assert(await page.locator('.delivery-sheet').isVisible())
+  assert(!(await page.locator('.jobs').isVisible()))
+  assert(!/fine/i.test(await page.locator('.delivery-sheet').textContent()))
+  assert.match(await page.locator('.delivery-rating').textContent(), /Perfect!/)
+  await page.waitForFunction(() =>
+    document.querySelector('.delivery-sheet')?.classList.contains('settled'),
+  )
+  assert.equal(
+    await page.locator('#delivery-balance').textContent(),
+    (r.paid < 0 ? '−' : '') + '£' + Math.abs(r.paid).toLocaleString('en-GB'),
+  )
+  await page.screenshot({ path: '.checks/delivery.jpg' })
+  // The old receipt would automatically advance after 5.4 seconds.
+  await page.waitForTimeout(3500)
+  assert(await page.locator('.delivery-sheet').isVisible())
+  assert(!(await page.locator('.jobs').isVisible()))
+  await page.getByRole('button', { name: 'Continue to jobs' }).click()
+  await page.locator('.jobs').waitFor({ state: 'visible' })
   await page.locator('.contracts button').first().click()
   await page.keyboard.press('r')
   await page.keyboard.press('c')

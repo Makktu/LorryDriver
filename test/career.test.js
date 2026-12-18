@@ -46,6 +46,50 @@ test('delivery earnings survive midnight, the following contract and a failed jo
   assert.equal(j.career.penalties, 250)
   assert.equal(j.count, 2)
 })
+test('delivery receipt contains freight payment and damage while road charges stay in the career balance', () => {
+  const j = job(),
+    p = start()
+  let receipt
+  j.report = (event, _, detail) => {
+    if (event === 'paid') receipt = detail
+  }
+  const handle = () => {
+    ;[p.x, p.z] = j.target.bay
+    j.update(0, p)
+    assert(j.interact(p))
+    j.update(3, p)
+  }
+  post(j, 'income', 1000)
+  post(j, 'fines', -65) // Before pickup.
+  handle()
+  const gross = j.pay
+  const destination = j.to.name
+  post(j, 'fines', -120)
+  post(j, 'recovery', -70)
+  post(j, 'fuel', -30)
+  advanceDay(j, 2)
+  j.damage = 15
+  const before = j.earnings
+  handle()
+  const paid = Math.round(gross * 0.85)
+  assert.equal(receipt.destination, destination)
+  assert.equal(receipt.damage, 15)
+  assert.equal(receipt.damageLoss, gross - paid)
+  assert(!Object.hasOwn(receipt, 'fines'))
+  assert(!Object.hasOwn(receipt, 'recovery'))
+  assert.equal(receipt.paid, paid)
+  assert.equal(receipt.before, before)
+  assert.equal(receipt.after, before + paid)
+  assert.equal(j.earnings, receipt.after)
+  assert.equal(j.career.fines, 185)
+  assert.equal(j.career.recovery, 70)
+
+  assert(j.accept(p, j.board(j.from), 0))
+  handle()
+  handle()
+  assert.equal(receipt.damageLoss, 0)
+  assert.equal(receipt.paid, receipt.gross)
+})
 test('patrols must be active, nearby and able to see the lorry', () => {
   const p = { x: 0, z: 0 }
   const ai = createTraffic()

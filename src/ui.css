@@ -1152,6 +1152,153 @@ h2 {
 .cabin #hitch {
   top: calc(var(--pad) + 166px);
 }
+.modal.delivery-sheet {
+  width: min(490px, 92vw);
+  padding: 26px;
+  max-height: none;
+  overflow: visible;
+  background: radial-gradient(ellipse at 50% 0, #25473c 0%, #142330 46%, #101a27 100%);
+  border: 1px solid #516c62;
+  box-shadow: 0 26px 85px #030912a8;
+}
+.delivery-banner {
+  text-align: center;
+  margin-bottom: 20px;
+}
+.delivery-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  border: 1px solid #80dfb44d;
+  background: #132f2b;
+  color: #9be7bf;
+  font-size: 18px;
+  font-weight: 700;
+}
+.delivery-rating.perfect {
+  border-color: #ffd14d6e;
+  background: #534527;
+  color: #ffe181;
+  box-shadow: 0 0 24px #ffd14d17;
+}
+.delivery-rating span {
+  letter-spacing: 2px;
+}
+.delivery-banner small {
+  display: block;
+  color: #b3dfcb;
+}
+.delivery-banner h2 {
+  font:
+    700 31px/1.08 'Barlow Condensed',
+    Barlow,
+    sans-serif;
+  margin: 5px 0;
+}
+.delivery-breakdown {
+  padding: 12px 16px 4px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: #0b142092;
+}
+.delivery-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 5px 0;
+  color: #cdd8e3;
+}
+.delivery-line b {
+  white-space: nowrap;
+  color: #e5edf5;
+}
+.delivery-line.deduction b {
+  color: #ff9e8e;
+}
+.delivery-line.net {
+  border-top: 1px solid var(--edge);
+  margin-top: 10px;
+  padding: 12px 0 9px;
+}
+.delivery-line.net b {
+  font-size: 23px;
+  color: var(--gold);
+}
+.delivery-bank {
+  margin: 19px 0 17px;
+  padding: 15px 18px 17px;
+  border-radius: 12px;
+  background: #172a2b;
+  border: 1px solid #5ec59a61;
+}
+.delivery-bank-top {
+  display: flex;
+  gap: 9px;
+  justify-content: space-between;
+  align-items: center;
+}
+.delivery-bank-top small {
+  color: #bce5d3;
+}
+.delivery-credit {
+  color: #a3f0c7;
+  font-size: 14px;
+}
+#delivery-balance {
+  display: block;
+  font:
+    700 clamp(44px, 12vw, 58px)/1.06 'Barlow Condensed',
+    Barlow,
+    sans-serif;
+  letter-spacing: 0.015em;
+  margin: 9px 0 4px;
+  color: #f0fff5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.settled #delivery-balance {
+  color: #9af0c3;
+  text-shadow: 0 0 24px #67e0a630;
+}
+.delivery-previous {
+  color: #aac0bf;
+  font-size: 14px;
+}
+.delivery-accessible {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.delivery-progress {
+  height: 4px;
+  background: #ffffff1a;
+  border-radius: 5px;
+  overflow: hidden;
+  margin-top: 13px;
+}
+.delivery-progress i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #a3eac3;
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+.delivery-continue {
+  width: 100%;
+  padding: 12px 18px;
+  justify-content: space-between;
+}
+.delivery-continue:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .modal.jobs {
   padding: 24px;
   max-height: none;

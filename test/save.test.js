@@ -7,6 +7,7 @@ import { makeYards, control, roads, along } from '../src/map.js'
 import { start, Dispatch } from '../src/sim.js'
 import { Climate } from '../src/climate.js'
 import { stations, refuel, fuelStep } from '../src/fuel.js'
+import { post } from '../src/career.js'
 function session(random) {
   const yards = makeYards(random)
   const job = new Dispatch(yards, () => {}, random)
@@ -64,6 +65,24 @@ test('manual save restores a laden job at a randomised depot in another session'
   assert.equal(control.active[0].until, Infinity)
   b.job.assign(b.job.to)
   assert(b.yards.includes(b.job.from))
+})
+test('career fines survive a laden save, including saves with the old pickup charge field', () => {
+  const a = session(() => 0.1)
+  post(a.job, 'fines', -65)
+  a.job.startAt(a.p, a.yards[0])
+  assert(a.job.interact(a.p))
+  a.job.update(3, a.p)
+  post(a.job, 'fines', -120)
+  const text = snapshot(a)
+  const saved = decode(text, a)
+  assert.equal(saved.job.earnings, -185)
+  assert.equal(saved.job.career.fines, 185)
+
+  const old = JSON.parse(text)
+  old.job.pickupCharges = { fines: 65, recovery: 0, penalties: 0 }
+  const legacy = decode(JSON.stringify(old), a)
+  assert.equal(legacy.job.earnings, -185)
+  assert.equal(legacy.job.career.fines, 185)
 })
 test('mid-fill saves resume with no double billing', () => {
   const a = session(() => 0),
