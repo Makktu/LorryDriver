@@ -1,4 +1,4 @@
-import { driveTime, duration, handlingTime, margin } from './journey.js'
+import { journeyEstimate, duration, handlingTime, collectionTime, margin } from './journey.js'
 import { expressUntil, countdown } from './express.js'
 import { jobBoard } from './jobs.js'
 import { deliveryScreen } from './delivery.js'
@@ -27,7 +27,7 @@ import forecourts from './forecourts.json' with { type: 'json' }
 import { controlModes } from './control.js'
 import { readChunk } from './stream.js'
 import './ui.css'
-import { weatherModes, wipeModes, lampModes } from './climate.js'
+import { weatherModes, wipeModes, lampModes, TOWN_RATE } from './climate.js'
 import {
   Package,
   PackageCheck,
@@ -395,6 +395,16 @@ export function interfaceUI(state, action) {
           ? null
           : route(job.from.x, job.from.z, job.to, undefined, undefined, true, true)
       const leg = preview ?? state.nav
+      const artic = spec(job).artic
+      const handling = collectionTime(artic)
+      const estimate = preview
+        ? journeyEstimate(leg.timing, weather, job.weight, artic, {
+            traffic: state.liveTraffic(),
+            departureMinute:
+              ((state.nav.arrivalMinute ?? weather.minutes) + (handling * TOWN_RATE) / 60) % 1440,
+            departureSeconds: (state.nav.seconds ?? 0) + handling,
+          })
+        : state.nav
       const alert = leg.disruption
       const normal = preview
         ? job.via
@@ -424,10 +434,10 @@ export function interfaceUI(state, action) {
           : [
               job.cargo + ' · ' + job.weight + ' t',
               dist +
-                (preview
-                  ? ' haul · ~' + duration(driveTime(leg.timing, weather, job.weight, spec(job).artic))
-                  : ' remaining') +
+                (preview ? ' haul' : ' remaining') +
+                (estimate.seconds == null ? '' : ' · ~' + duration(estimate.seconds)) +
                 (leg.motorways.length ? ' via ' + leg.motorways.join(' / ') : ''),
+              estimate.trafficDelay > 0 ? 'Traffic +' + duration(estimate.trafficDelay) : '',
               text,
               job.loaded ? 100 - job.damage + '% intact' : 'Awaiting collection',
             ]
@@ -738,6 +748,10 @@ export function interfaceUI(state, action) {
             ? `<div class="row"><div class="icon">${icon('Truck')}</div><div><small>Driving empty</small><h1>${job.target?.name ?? 'No active job'}</h1></div></div><div id="cargo">M · Find a depot <strong>K · Jobs</strong></div>${bank()}`
             : `<div class="row"><div class="icon">${icon(job.loaded ? 'PackageCheck' : 'Package')}</div><div><small>${job.loaded ? 'Deliver to' : 'Pick up from'}</small><h1>${job.target.name}</h1></div></div><div id="cargo"><span>${job.cargo} &nbsp; · &nbsp; ${job.weight} t</span><strong>£${job.pay}</strong></div>${bank()}`),
       ) || dirty
+    $('street').title =
+      nav.trafficDelay > 0
+        ? 'Includes ' + duration(nav.trafficDelay) + ' estimated traffic delay'
+        : 'Estimated driving time'
     const [arrow, name, dist] = instruction(p, nav, job)
     dirty = html('turn', icon(arrow) + '<b>' + dist + '</b><span>' + name + '</span>') || dirty
     dirty =
@@ -853,7 +867,7 @@ export function interfaceUI(state, action) {
       g.clearRect(0, 0, 196, 196)
       dial(g, 98, 98, 97, spd, 60, 10, 'MPH')
       if (
-        job.clock - lastDraw > 0.075 ||
+        job.clock - lastDraw >= 1 / 30 - 0.001 ||
         job.clock < lastDraw ||
         lastDraw < 0 ||
         prevTarget !== job.target

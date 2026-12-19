@@ -32,7 +32,7 @@ import { createStream, home, size } from './stream.js'
 import { pedestrians } from './people.js'
 import { liftAt, width, height, graph, localRoads, nearby, along, distance } from './map.js'
 
-export function buildWorld(root, allYards, load) {
+export function buildWorld(root, allYards, load, lightScene = () => {}) {
   const mat = (map) => new T.MeshLambertMaterial({ map })
   const stone = noise(228, 33),
     grass = surfaceGrain('grass')
@@ -165,6 +165,7 @@ export function buildWorld(root, allYards, load) {
         const step = iterator.next()
         if (step.done) {
           Object.assign(this, step.value)
+          lightScene(scene)
           root.add(scene)
         }
         return step.done
@@ -714,7 +715,7 @@ export function buildWorld(root, allYards, load) {
   }
   const pads = [...allYards, ...stations]
   const stream = createStream(pads, create, load)
-  const equipment = gantries(stream)
+  const equipment = gantries(stream, lightScene)
   let revision = -1
   function refresh() {
     equipment.refresh()

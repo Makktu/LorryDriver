@@ -97,7 +97,7 @@ function display(r, stage) {
 
 // Build and release only the equipment belonging to resident driving tiles.
 // Never keep a reference to an evicted tile's terrain or GPU resources.
-export function gantries(stream) {
+export function gantries(stream, lightScene = () => {}) {
   let revision = -1,
     token = -1
   const live = new Map()
@@ -183,6 +183,7 @@ export function gantries(stream) {
       if (lit) lights.push(mat)
       group.add(mesh)
     }
+    lightScene(group)
     root.add(group)
     return {
       solids,

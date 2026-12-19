@@ -1,12 +1,13 @@
 import * as T from 'three'
 import { flat, clamp, wind } from './art.js'
 import { wetRoad } from './road.js'
+import { streetLightFalloff } from './streetlights.js'
 
 const mix = (a, b, t) => new T.Color(a).lerp(new T.Color(b), t)
 const distance = (point, p) => (point.x - p.x) ** 2 + (point.z - p.z) ** 2
 // Batch bulbs, glow and diffuse pools. Bulbs face the active camera, including
 // mirrors and water reflections. Pools stay on the road even on sharp turns.
-function halos(scene, ground = null) {
+function halos(scene, ground = null, capacity = 640) {
   const mat = new T.ShaderMaterial({
     transparent: true,
     blending: T.AdditiveBlending,
@@ -44,7 +45,7 @@ function halos(scene, ground = null) {
    #include <colorspace_fragment>
   }`,
   })
-  const group = new T.InstancedMesh(flat, mat, 640)
+  const group = new T.InstancedMesh(flat, mat, capacity)
   group.frustumCulled = false
   group.renderOrder = ground ? 2 : 4
   const dummy = new T.Object3D(),
@@ -56,7 +57,7 @@ function halos(scene, ground = null) {
   return {
     group,
     add(x, y, z, w, h, col, power, angle = 0) {
-      if (power < 0.004 || count >= 640) return
+      if (power < 0.004 || count >= capacity) return
       if (ground) {
         const pose = ground.pose(x, z, -angle, h * 0.2, h * 0.2, w * 0.2)
         dummy.position.set(x, ground.height(x, z) + y, z)
@@ -80,14 +81,14 @@ function halos(scene, ground = null) {
     },
   }
 }
-export function lighting(scene, world, sun, ambient, dome) {
+export function lighting(scene, world, sun, ambient, dome, streets) {
   const wet = wetRoad(world)
   const globes = halos(scene),
+    streetGlobes = halos(scene, null, 4096),
     pools = halos(scene, world.terrain)
   // A fixed light budget avoids recompiling every material as vehicles pass.
-  const lamps = Array.from({ length: 5 }, () => new T.PointLight(0xffaf57, 0, 23, 1.7))
   const dipped = Array.from({ length: 2 }, () => new T.SpotLight(0xfff4d7, 0, 30, 0.49, 0.71, 1.33))
-  scene.add(...lamps, ...dipped, ...dipped.map((s) => s.target))
+  scene.add(...dipped, ...dipped.map((s) => s.target))
   const u = dome.material.uniforms
   const tomorrow = new T.Vector3()
   function update(state, camera, cars) {
@@ -127,29 +128,17 @@ export function lighting(scene, world, sun, ambient, dome) {
     world.ruralUniforms.skyTint.value.copy(horizon)
     world.clock.update(w.minutes, w.lamps)
     world.windows.emissiveIntensity = (1 - day) * 1.07 + w.lamps * 0.11
-    const locals = world.lamps
-      .filter((l) => distance(l, p) < 185 ** 2)
-      .sort((a, b) => distance(a, p) - distance(b, p))
     const night = w.lamps
-    w.cabGlow = 0
-    for (const l of locals) {
+    streets.update(world.lamps, world.stats.built + world.stats.released, night)
+    let cabinLight = 0
+    for (const l of world.lamps) {
       const tint = l.yard ? 0xd8edff : 0xffa256
-      globes.add(l.x, l.y - 0.035, l.z, 6.8, 5.65, tint, night * (0.94 + fog * 0.94))
-      globes.add(l.x, l.y - 0.05, l.z, 1.54, 0.53, 0xffefcd, night * 1.36)
-      pools.add(l.x, (l.lift ?? 0) + 0.055, l.z, 19, 22, tint, night * 0.085)
-      const range = distance(l, p)
-      w.cabGlow = Math.max(w.cabGlow, night * clamp(1 - range / 124, 0, 1))
+      streetGlobes.add(l.x, l.y - 0.035, l.z, 6.8, 5.65, tint, night * (0.94 + fog * 0.94))
+      streetGlobes.add(l.x, l.y - 0.05, l.z, 1.54, 0.53, 0xffefcd, night * 1.36)
+      const range = Math.hypot(l.x - p.x, l.y - 0.29 - (p.elevation + 2.6), l.z - p.z)
+      if (range < 23) cabinLight += (l.yard ? 68 : 116) * streetLightFalloff(range)
     }
-    for (const [i, bulb] of lamps.entries()) {
-      const l = locals[i]
-      if (!l) {
-        bulb.intensity = 0
-        continue
-      }
-      bulb.position.set(l.x, l.y - 0.29, l.z)
-      bulb.color.set(l.yard ? 0xddeaff : 0xffb568)
-      bulb.intensity = night * (l.yard ? 68 : 116) * clamp(1 - distance(l, p) / 2900, 0, 1)
-    }
+    w.cabGlow = night * (1 - Math.exp(-cabinLight * 0.13))
     const nearby = cars
       .filter((c) => c.mesh.visible && distance(c, p) < 135 ** 2)
       .sort((a, b) => distance(a, p) - distance(b, p))
@@ -166,7 +155,8 @@ export function lighting(scene, world, sun, ambient, dome) {
         -1,
         1,
       )
-      const shine = (1 - day) * 0.74 + 0.26 + fog * 0.42
+      const proximity = player ? 1 : 1 - T.MathUtils.smoothstep(Math.sqrt(distance(c, p)), 110, 135)
+      const shine = ((1 - day) * 0.74 + 0.26 + fog * 0.42) * proximity
       if (enabled) {
         pools.add(
           x + s * (d + 7),
@@ -181,7 +171,8 @@ export function lighting(scene, world, sun, ambient, dome) {
       }
       for (const k of [-1, 1]) {
         const off = c.type === 'bike' ? 0 : k * offset
-        if (enabled && facing > 0.12 && (off || k === 1)) {
+        if (enabled && facing > 0.08 && (off || k === 1)) {
+          const glare = shine * facing * T.MathUtils.smoothstep(facing, 0.08, 0.28)
           const fx = x + s * (d + 0.13) + co * off,
             fz = z - co * (d + 0.13) + s * off
           globes.add(
@@ -191,7 +182,7 @@ export function lighting(scene, world, sun, ambient, dome) {
             3.05,
             2.55,
             0xfff4d5,
-            shine * facing * 1.82,
+            glare * 1.82,
           )
           globes.add(
             fx,
@@ -200,14 +191,15 @@ export function lighting(scene, world, sun, ambient, dome) {
             1.68,
             0.55,
             0xfffcf0,
-            shine * facing * 1.32,
+            glare * 1.32,
           )
         }
-        if (facing < -0.18 && (!player || enabled || c.brake)) {
+        if (facing < -0.12 && (!player || enabled || c.brake)) {
           const tx = x - s * (d + 0.094) + co * off,
             tz = z + co * (d + 0.094) + s * off
           const brake = player ? Number(!!c.brake) : (c.brakeLevel ?? 0)
-          const power = -(0.76 + 0.66 * brake) * facing
+          const power =
+            -(0.76 + 0.66 * brake) * facing * proximity * T.MathUtils.smoothstep(-facing, 0.12, 0.32)
           globes.add(
             tx,
             world.terrain.height(tx, tz) + (c.lift ?? 0) + 0.828,
@@ -232,6 +224,7 @@ export function lighting(scene, world, sun, ambient, dome) {
     }
     for (const c of nearby) lights(c)
     if (!state.cab) lights(p, true)
+    const nextRange = nearby[dipped.length] ? Math.sqrt(distance(nearby[dipped.length], p)) : Infinity
     for (const [i, spot] of dipped.entries()) {
       const c = nearby[i]
       if (!c || !w.autoLights) {
@@ -244,26 +237,24 @@ export function lighting(scene, world, sun, ambient, dome) {
       spot.target.position.set(c.x + sin * (c.d + 10), 0.04, c.z - cos * (c.d + 10))
       for (const point of [spot.position, spot.target.position])
         point.y += world.terrain.height(point.x, point.z) + (c.lift ?? 0)
-      spot.intensity = 144 * clamp(1 - distance(c, p) / 2100, 0, 1)
+      const range = Math.sqrt(distance(c, p))
+      spot.intensity =
+        144 *
+        (1 - T.MathUtils.smoothstep(range, 15, 46)) *
+        T.MathUtils.smoothstep(nextRange - range, 0, 12)
     }
     globes.finish(scene.fog.density)
+    streetGlobes.finish(scene.fog.density)
     pools.finish(scene.fog.density)
   }
   return {
     update,
     reflect(renderer, camera, state, skip) {
       globes.group.material.uniforms.mirrored.value = true
-      wet.render(
-        renderer,
-        scene,
-        camera,
-        dome,
-        state.weather,
-        [...skip, pools.group],
-        state.cab,
-        state.chassis,
-      )
+      streetGlobes.group.material.uniforms.mirrored.value = true
+      wet.render(renderer, scene, camera, dome, state.weather, [...skip, pools.group], state.chassis)
       globes.group.material.uniforms.mirrored.value = false
+      streetGlobes.group.material.uniforms.mirrored.value = false
     },
     finish() {
       wet.setVisible(0)

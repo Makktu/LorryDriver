@@ -510,7 +510,8 @@ export function route(x, z, yard, heading, level, live = true, compact = false) 
       [b, best.v, yard.s],
     ]
   const line = [[...p, undefined, match.lift]],
-    turns = []
+    turns = [],
+    trafficSegments = []
   let disruption
   let moving = 0,
     waiting = 0
@@ -525,15 +526,26 @@ export function route(x, z, yard, heading, level, live = true, compact = false) 
     // Only count controls passed in this direction on the remaining segment.
     const rev = d < 0
     const limit = Math.min(rd.limits?.[+rev] || Infinity, rd.oneway ? 60 : 50)
-    moving += Math.abs(v - u) * Math.max(rd.cost[+rev], 1 / (limit * 0.44704))
-    if (live && rd.control) waiting += delay(rd, u, v)
+    const segmentMoving = Math.abs(v - u) * Math.max(rd.cost[+rev], 1 / (limit * 0.44704))
+    const incident = live && rd.control ? delay(rd, u, v) : 0
+    let queue = 0
     for (const c of rd.controls ?? []) {
       if (c.rev !== rev || (c.s - u) * d <= 0 || (v - c.s) * d < 0) continue
-      if (c.kind === 'signal') waiting += c.crossing ? 2 : 10
-      else if (c.kind === 'give_way') waiting += c.circle ? 5 : 3
-      else if (c.kind === 'stop') waiting += 6
+      if (c.kind === 'signal') queue += c.crossing ? 2 : 10
+      else if (c.kind === 'give_way') queue += c.circle ? 5 : 3
+      else if (c.kind === 'stop') queue += 6
     }
-    if (last && Math.abs(wrap(a - last.a)) > 0.75) waiting += 3
+    if (last && Math.abs(wrap(a - last.a)) > 0.75) queue += 3
+    moving += segmentMoving
+    waiting += incident + queue
+    trafficSegments.push({
+      road: rd.index,
+      from: u,
+      to: v,
+      moving: segmentMoving,
+      waiting: incident + queue,
+      queue,
+    })
     if (last?.rd.interchange && rd.mainline && last.rd.to === '337418') {
       turns.push({ d: total, a: 0.45, name: 'Keep right · A46 Coventry' })
     } else if (last?.rd.interchange && !rd.mainline) {
@@ -566,7 +578,7 @@ export function route(x, z, yard, heading, level, live = true, compact = false) 
     affected: !live && best.steps.some(([rd, u, v]) => rd.control && delay(rd, u, v) > 0),
     timing: inYard
       ? { moving: 0, waiting: 0 }
-      : { moving: moving + (distance([x, z], p) + 22) / 4, waiting },
+      : { moving: moving + (distance([x, z], p) + 22) / 4, waiting, segments: trafficSegments },
     line: inYard ? [[x, z], yard.bay] : line,
     turn: turns[0] || turn,
     dist: inYard ? distance([x, z], yard.bay) : total + distance([x, z], p) + 22,

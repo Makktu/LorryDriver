@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createTraffic, overlaps, sizes } from '../src/traffic.js'
 import { makeWalkers } from '../src/people.js'
-import { makeYards, nearest, wrap, along, opening } from '../src/map.js'
+import { makeYards, nearest, wrap, along, opening, roads } from '../src/map.js'
 import { start, Dispatch, drive } from '../src/sim.js'
 const empty = () => {}
 test('regional traffic retires old journeys when the player streams into another town', () => {
@@ -18,6 +18,33 @@ test('regional traffic retires old journeys when the player streams into another
     assert(active.length > 5)
     assert(active.every((c) => c.lane && Math.hypot(c.x - x, c.z - z) < 500))
     assert(traffic.cars.filter((c) => c.idle).every((c) => !c.lane && !c.move && !c.near.length))
+  }
+})
+test('motorways retain substantial overnight traffic while the morning peak remains busier', () => {
+  for (const ref of ['M6', 'M69']) {
+    const r = roads.filter((road) => road.mainline && road.ref === ref).sort((a, b) => b.len - a.len)[0]
+    const density = (minutes) => {
+      const ai = createTraffic()
+      let count = 0
+      for (let i = 0; i < 360; i++) {
+        const [x, z, a] = along(r, r.len / 2 + i * 1.1, -r.w * 0.5)
+        ai.update(0.05, { x, z, a, v: 22, lift: 0 }, [], { minutes })
+        if (i < 100) continue
+        const active = ai.cars.filter((c) => !c.idle)
+        assert(active.every((c) => Math.hypot(c.x - x, c.z - z) < 500))
+        const visible = active.filter((c) => Math.hypot(c.x - x, c.z - z) < 218)
+        count += visible.length
+        if (i % 10 === 0)
+          for (let j = 0; j < visible.length; j++)
+            for (let k = 0; k < j; k++)
+              assert(!overlaps(visible[j], visible[k]), ref + ' traffic collided')
+      }
+      return count / 260
+    }
+    const night = density(120)
+    const rush = density(495)
+    assert(night >= 4.5, ref + ' overnight traffic is too sparse')
+    assert(rush >= 12 && rush > night * 1.5, ref + ' morning peak is too sparse')
   }
 })
 test('Traffic passes a parked lorry on the left, queues behind it and never overlaps', () => {

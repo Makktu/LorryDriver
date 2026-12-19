@@ -479,11 +479,11 @@ function motorcycle(col) {
   box(0, 0.668, 0.942, 0.286, 0.173, 0.04, 0xffca21)
   return finish(g)
 }
-export function traffic(scene, terrain) {
+export function traffic(scene, terrain, lightScene) {
   const sim = createTraffic(terrain),
     palette = [0x164d81, 0xafaead, 0x1b696b, 0xe6e5dc, 0xc14132, 0x455569, 0x8d2137],
     models = new Map()
-  const bus = busModels(builders, finish)
+  const bus = busModels(builders, finish, lightScene)
   const lens = new T.SphereGeometry(1, 10, 6)
   for (const c of sim.cars) {
     const { id, type, w, d } = c,

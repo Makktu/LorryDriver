@@ -4,7 +4,7 @@ import { foulsCrossing, updateCrossings } from './railway.js'
 import { restriction } from './control.js'
 import { planRules, trafficRules } from './rules.js'
 import { catchment, journey, leftTrack } from './flow.js'
-import { graph, distance, along, wrap, P, shortest, spawn } from './map.js'
+import { graph, distance, along, wrap, P, shortest, spawn, matchRoad } from './map.js'
 import { rng, clamp } from './art.js'
 
 // Half-width, half-length and cruising speed in metres and seconds.
@@ -267,7 +267,7 @@ function poseAt(c, d) {
   // Only the fixed circuits wrap. Journeys are open-ended.
   const at = (t) => (c.length < 1e8 ? (t + c.length) % c.length : t),
     s = c.s + d,
-    q = c.lane.sample(s % c.length)
+    q = c.lane.sampleLift ? { lift: c.lane.sampleLift(s % c.length) } : c.lane.sample(s % c.length)
   // Both axles follow the lane and the body lies along the line between
   // them. Heading from the tangent at the centre alone pivots the whole
   // body about its roof at a tight right-angle turn.
@@ -498,11 +498,28 @@ function safeSpeed(c, near, p, people, conditions) {
   }
   // Test the whole swept path including changes in heading, rather than just a forward ray.
   const horizon = 8 + extraGap + c.v * 1.25 + (c.v * c.v) / (8 * grip)
-  if (obstacles.length)
+  // Only bodies that can reach the swept path during the prediction
+  // window need expensive lane and overlap sampling. Include a generous
+  // allowance for vehicle lengths, lane changes and curved paths.
+  const candidates = []
+  for (const b of obstacles) {
+    const predicts = motorway || b === p || b.walker
+    const speed = predicts ? (b.v ?? 0) : 0
+    const reach = horizon + 2.2 * Math.abs(speed) + c.d + (b.d ?? 4.1) + 24
+    if ((b.x - c.x) ** 2 + (b.z - c.z) ** 2 > reach ** 2) continue
+    candidates.push({
+      b,
+      predicts,
+      vx: Math.sin(b.a) * speed,
+      vz: -Math.cos(b.a) * speed,
+      future: { a: b.a, w: b.w, d: b.d, lift: b.lift },
+    })
+  }
+  if (candidates.length)
     for (let d = 0; d < Math.min(clearance + 2 + extraGap, horizon); d += 1.15) {
       const q = poseAt(c, d)
       const t = clamp(d / Math.max(3, c.v), 0, 2.2)
-      for (const b of obstacles) {
+      for (const { b, predicts, vx, vz, future } of candidates) {
         // Opposing traffic passing a long vehicle at a narrow exit can
         // creep past with less side clearance. Keep the hard body check.
         const passing = b.lane && Math.cos(q.a - b.a) < -0.8 && c.v < 3 && b.v < 3
@@ -512,8 +529,9 @@ function safeSpeed(c, near, p, people, conditions) {
           clearance = Math.min(clearance, Math.max(0, d - (tight ? 0.65 : 1.8 + extraGap)))
           break
         }
-        if (motorway || b === p || b.walker) {
-          const future = { ...b, x: b.x + Math.sin(b.a) * b.v * t, z: b.z - Math.cos(b.a) * b.v * t }
+        if (predicts) {
+          future.x = b.x + vx * t
+          future.z = b.z + vz * t
           if (overlaps(q, future, gap)) clearance = Math.min(clearance, Math.max(0, d - 2.25 - extraGap))
         }
       }
@@ -631,21 +649,27 @@ export function createTraffic(terrain) {
   function populate(p, minutes, initial) {
     const here = [p.x, p.z]
     if (!origin || distance(here, origin) > 36 || Math.abs(minutes - minute) > 8) {
-      area = catchment(p, minutes)
+      const road = matchRoad(p.x, p.z, p.a, p.lift)
+      area = catchment(p, minutes, !road.outside && road.r.motor)
       origin = here
       minute = minutes
     }
     const dist = (c) => Math.hypot(c.x - p.x, c.z - p.z)
-    const target = Math.min(cars.length - 3, Math.ceil(80 * (1 - Math.exp(-area.total / 145))))
+    const target = Math.min(cars.length - 3, Math.ceil(88 * (1 - Math.exp(-area.total / 145))))
     const local = cars.filter((c) => dist(c) < 370)
     // Retire traffic at the edge of the view, never in front of the cab.
     if (local.length > target) {
-      const leave = local.find((c) => dist(c) > 245)
+      const edge = local.filter((c) => dist(c) > 245)
+      const leave =
+        edge.find((c) => (c.x - p.x) * Math.sin(c.a) - (c.z - p.z) * Math.cos(c.a) > 0) ?? edge[0]
       if (leave) retire(leave)
       return
     }
     if (local.length === target || !area.choices.length) return
-    const far = cars.filter((c) => dist(c) > 400)
+    // Reuse parked pool entries first so traffic approaching from just
+    // outside the catchment remains on its way into view.
+    const idle = cars.filter((c) => c.idle)
+    const far = idle.length ? idle : cars.filter((c) => dist(c) > 400)
     if (!far.length) return
     for (let n = 0; n < 18; n++) {
       const u = random() * area.total
@@ -655,8 +679,9 @@ export function createTraffic(terrain) {
       const d = distance(pos, here)
       if (d < (initial ? 45 : 232) || d > 370) continue
       // Bias traffic at the far perimeter towards the visible area.
-      const inbound = (p.x - pos[0]) * Math.sin(pos[2]) - (p.z - pos[1]) * Math.cos(pos[2]) < 0
-      const rev = !r.oneway && (initial ? random() < 0.5 : random() < (inbound ? 0.75 : 0.25))
+      const away = (p.x - pos[0]) * Math.sin(pos[2]) - (p.z - pos[1]) * Math.cos(pos[2]) < 0
+      if (!initial && r.mainline && away && random() < 0.55) continue
+      const rev = !r.oneway && (initial ? random() < 0.5 : random() < (away ? 0.75 : 0.25))
       const lane = journey(r, s, rev, random)
       const q = lane.sample(0)
       if (foulsCrossing(q, 6) || (p.trailer && overlaps(q, p.trailer, 5))) continue

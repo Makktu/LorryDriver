@@ -1,4 +1,5 @@
-import { driveTime } from './journey.js'
+import { journeyEstimate, collectionTime } from './journey.js'
+import { TOWN_RATE } from './climate.js'
 import { expressUntil, premium, allowance, startBooking } from './express.js'
 import { parked, dock, follow, clearance, aligned, canHook } from './artic.js'
 import { spec } from './fleet.js'
@@ -128,18 +129,36 @@ export class Dispatch {
   yardAt(p) {
     return this.yards.find((y) => y.inside(p.x, p.z))
   }
-  board(from, weather, travel) {
+  board(from, weather, travel, options = {}) {
     if (this.free && travel != null) startBooking(this, from, travel)
     const offers = from === this.from ? this.offers : this.destinations(from)
     const offset = from === this.from ? this.offset : 0
+    const { artic } = spec(this)
+    const collection = collectionTime(artic)
+    const departureMinute =
+      options.departureMinute ??
+      (Number.isFinite(weather?.minutes)
+        ? weather.minutes + ((travel ?? 0) * (weather.rate ?? TOWN_RATE)) / 60
+        : undefined)
+    const forecast = {
+      traffic: options.traffic,
+      departureMinute: Number.isFinite(departureMinute)
+        ? (departureMinute + (collection * TOWN_RATE) / 60) % 1440
+        : undefined,
+      departureSeconds: (options.departureSeconds ?? travel ?? 0) + collection,
+    }
     const cards = offers.map((to, index) => {
       const freight = this.freight(from, to, index + offset)
       // Price the normal route, but budget time for any current diversion.
       const path = freight.affected ? route(from.x, from.z, to, undefined, undefined, true, true) : null
+      const timing = path?.timing ?? freight.timing
+      const estimate = journeyEstimate(timing, weather, freight.weight, artic, forecast)
       return {
         ...freight,
         index,
-        timing: path?.timing ?? freight.timing,
+        timing,
+        driving: estimate.seconds,
+        trafficDelay: estimate.trafficDelay,
         line: path?.line ?? freight.line,
         via: path?.motorways ?? freight.via,
         driveMetres: path ? path.dist + 22 : freight.metres,
@@ -150,8 +169,7 @@ export class Dispatch {
       const listing = this.bookings[from.i] > this.clock ? this.claimed[from.i] : until
       const card = cards[(from.i + Math.floor(listing / 900)) % cards.length]
       card.until = until
-      const { artic } = spec(this)
-      card.seconds = allowance(driveTime(card.timing, weather, card.weight, artic), artic)
+      card.seconds = allowance(card.driving, artic)
       card.pay = premium(card.pay)
     }
     cards.sort((a, b) => a.metres - b.metres)

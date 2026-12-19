@@ -451,8 +451,8 @@ export function createCab() {
       0,
       k === 1 ? -0.65 : 1.04,
     )
-    const target = new T.WebGLRenderTarget(400, 520),
-      rear = new T.PerspectiveCamera(88, 400 / 520, 0.29, 790)
+    const target = new T.WebGLRenderTarget(640, 832, { samples: 2 }),
+      rear = new T.PerspectiveCamera(88, 640 / 832, 0.29, 790)
     for (const y of [-0.234, 0.232]) box(rig, -0.135 * k, y, -0.09, 0.36, 0.024, 0.031, black, 0.009)
     box(rig, 0, 0, 0, 0.224, 0.503, 0.085, black, 0.041)
     box(rig, 0, 0, 0.036, 0.21, 0.478, 0.031, rubber, 0.014)
@@ -478,11 +478,13 @@ export function createCab() {
       })
       panel(rig, 0, wide ? -0.157 : 0.072, 0.055, 0.193, wide ? 0.136 : 0.303, mat)
     }
-    mirrors.push({ target, rear, k })
+    mirrors.push({ target, rear, k, last: -1, visible: false })
   }
   let last = -1,
-    satTime = -1,
-    mirrorTime = -1
+    satTime = -1
+  // At 60 Hz this updates the displays every other frame, with a small
+  // tolerance for the variation in animation-frame timing.
+  const displayInterval = 1 / 30 - 0.001
   function render(renderer, exterior, state, yaw, pitch) {
     const { p, job, weather: w } = state
     for (const arm of arms) arm.rotation.z = -w.sweep
@@ -507,27 +509,36 @@ export function createCab() {
       cluster(instruments, state)
       last = job.clock
     }
-    if (job.clock - satTime > 0.1 || job.clock < satTime || satTime < 0) {
+    if (job.clock - satTime >= displayInterval || job.clock < satTime || satTime < 0) {
       navigation(sat, state)
       satTime = job.clock
     }
     renderer.shadowMap.autoUpdate = false
-    if (job.clock - mirrorTime > 0.067 || job.clock < mirrorTime || mirrorTime < 0) {
-      for (const { target, rear, k } of mirrors) {
-        if (k === 1 ? yaw < -0.45 : yaw > -0.24) continue
-        const { position, quaternion } = state.chassis
-        rear.position
-          .set(1.53 * k, 2.55, -3.247 - ((p.d ?? 4.1) - 4.1))
-          .applyQuaternion(quaternion)
-          .add(position)
-        rear.rotation.set(-0.305, Math.PI + 0.282 * k, 0, 'YXZ')
-        rear.quaternion.premultiply(quaternion)
-        renderer.setRenderTarget(target)
-        renderer.render(exterior, rear)
-      }
-      renderer.setRenderTarget(null)
-      mirrorTime = job.clock
+    for (const mirror of mirrors) {
+      const { target, rear, k } = mirror
+      const visible = k === 1 ? yaw >= -0.45 : yaw <= -0.24
+      const entered = visible && !mirror.visible
+      mirror.visible = visible
+      if (!visible) continue
+      if (
+        !entered &&
+        mirror.last >= 0 &&
+        job.clock >= mirror.last &&
+        job.clock - mirror.last < displayInterval
+      )
+        continue
+      const { position, quaternion } = state.chassis
+      rear.position
+        .set(1.53 * k, 2.55, -3.247 - ((p.d ?? 4.1) - 4.1))
+        .applyQuaternion(quaternion)
+        .add(position)
+      rear.rotation.set(-0.305, Math.PI + 0.282 * k, 0, 'YXZ')
+      rear.quaternion.premultiply(quaternion)
+      renderer.setRenderTarget(target)
+      renderer.render(exterior, rear)
+      mirror.last = job.clock
     }
+    renderer.setRenderTarget(null)
     renderer.autoClear = false
     renderer.clearDepth()
     renderer.render(scene, eye)

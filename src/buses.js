@@ -337,7 +337,7 @@ function writeSign(g, { dest, number, via, fleet }) {
 
 // Shared static meshes per fleet and one reusable sign texture per AI slot.
 // Recycled vehicles are assigned a service when they enter the visible area.
-export function busModels(builders, finish) {
+export function busModels(builders, finish, lightScene = () => {}) {
   const models = new Map()
   const boards = [displays(false), displays(true)]
   return (root) => {
@@ -361,6 +361,7 @@ export function busModels(builders, finish) {
         if (!models.has(fleet)) {
           const body = new T.Group()
           body.add(livery(fleet), fittings(fleet, builders, finish))
+          lightScene(body)
           models.set(fleet, body)
         }
         if (model) root.remove(model)

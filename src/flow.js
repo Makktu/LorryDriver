@@ -9,9 +9,9 @@ export function demand(r, minutes) {
   const peak = Math.max(0, 1 - Math.abs(hour - 8.25) / 2, 1 - Math.abs(hour - 17.25) / 2)
   const day = Math.min(1, Math.max(0, (hour - 5) / 2), Math.max(0, (23 - hour) / 3))
   const rate = r.mainline
-    ? 11 * r.lanes
+    ? 12 * r.lanes
     : r.slip
-      ? 12
+      ? 13
       : r.ring
         ? 32
         : r.kind.startsWith('trunk')
@@ -24,17 +24,20 @@ export function demand(r, minutes) {
                 ? 2
                 : 5
   const [x, z] = r.points[0]
+  const night = r.motor ? 0.32 : 0.18
   return (
     rate *
-    (0.15 + 0.6 * day + 0.58 * peak) *
+    (night + (0.75 - night) * day + 0.58 * peak) *
     (towns.some(([, u, v]) => Math.hypot(x - u, z - v) < 1200) ? 1.22 : 1)
   )
 }
-export function catchment(p, minutes) {
+export function catchment(p, minutes, motorway = false) {
   const choices = []
   let total = 0
   for (const r of localRoads(p.x, p.z, 370)) {
-    const rate = demand(r, minutes)
+    // A driver on a motorway should experience the through traffic on
+    // that corridor even where a town's local streets surround it.
+    const rate = demand(r, minutes) * (motorway ? (r.motor ? 1.15 : 0.65) : 1)
     for (const e of r.parts) {
       const dx = p.x - e.x,
         dz = p.z - e.z,
@@ -179,6 +182,11 @@ export function journey(road, start, reverse, random) {
   function offset(i) {
     // Blend changes in lane count over the approach. Short OSM segments
     // at a gore would otherwise displace the car sideways in a few metres.
+    const centre = partAt(i)
+    if (!centre.r.taper && partAt(i - 36) === centre && partAt(i + 36) === centre) {
+      const r = centre.r
+      return r.motor ? laneOffset(r, r.mainline ? Math.min(position(i), r.lanes - 1) : 0) : 0
+    }
     let sum = 0
     for (let d = -36; d <= 36; d += 6) {
       const part = partAt(i + d),
@@ -299,8 +307,15 @@ export function journey(road, start, reverse, random) {
       dz += w * (next.z - q.z)
       q = next
     }
-    const lift = raw(i).lift + (raw(i + 1).lift - raw(i).lift) * (s - i)
-    return { x, z, a: Math.atan2(dx, -dz), lift }
+    return { x, z, a: Math.atan2(dx, -dz), lift: sampleLift(s) }
+  }
+  // Body position comes from the two axle samples. The centre only needs
+  // the deck elevation, so avoid recomputing its full smoothed path.
+  function sampleLift(s) {
+    const i = Math.floor(s)
+    extend(i + 40)
+    const lift = raw(i).lift
+    return lift + (raw(i + 1).lift - lift) * (s - i)
   }
   function indicator(s) {
     if (s < change.end) return Math.sign(change.to - change.from)
@@ -313,5 +328,16 @@ export function journey(road, start, reverse, random) {
     return null
   }
   extend(70)
-  return { sample, nodes, events, roundAt, length: 1e9, extend, planLane, position, indicator }
+  return {
+    sample,
+    sampleLift,
+    nodes,
+    events,
+    roundAt,
+    length: 1e9,
+    extend,
+    planLane,
+    position,
+    indicator,
+  }
 }

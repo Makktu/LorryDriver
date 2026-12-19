@@ -1,5 +1,5 @@
 import { startBooking } from './express.js'
-import { driveTime } from './journey.js'
+import { journeyEstimate, sampleTraffic } from './journey.js'
 import { couple, parked, dock, guide } from './artic.js'
 import { fleet, trade, spec } from './fleet.js'
 import { overlaps } from './traffic.js'
@@ -20,6 +20,7 @@ import {
 import * as T from 'three'
 import { Climate, TOWN_RATE, ROAD_RATE } from './climate.js'
 import { lighting } from './lighting.js'
+import { streetLighting } from './streetlights.js'
 import { rainfall } from './rain.js'
 import { sky, clamp } from './art.js'
 import { buildWorld } from './world.js'
@@ -60,10 +61,11 @@ sun.shadow.normalBias = 0.024
 sun.shadow.bias = -0.00016
 sun.shadow.radius = 1.75
 scene.add(sun, sun.target)
-const yards = makeYards(),
-  world = buildWorld(scene, yards),
+const streets = streetLighting(),
+  yards = makeYards(),
+  world = buildWorld(scene, yards, undefined, streets.attach),
   fleetModels = [truck()],
-  ai = traffic(scene, world.terrain)
+  ai = traffic(scene, world.terrain, streets.attach)
 let trailerMesh,
   lorry = fleetModels[0]
 scene.add(lorry.root)
@@ -72,6 +74,7 @@ function syncTruck() {
   if (next === lorry) return
   scene.remove(lorry.root)
   lorry = next
+  streets.attach(lorry.root)
   scene.add(lorry.root)
   state.chassis = lorry.root
   pausedFrame = false
@@ -96,11 +99,23 @@ function report(event, notice, receipt) {
   }
 }
 const weather = new Climate(),
-  skyLight = lighting(scene, world, sun, ambient, dome),
+  skyLight = lighting(scene, world, sun, ambient, dome, streets),
   rain = rainfall(scene)
 control.set('Auto', p)
 const job = new Dispatch(yards, report)
-let navCache
+let navCache, trafficCache
+function currentTraffic() {
+  const time = ai.time()
+  if (
+    !trafficCache ||
+    time < trafficCache.time ||
+    time - trafficCache.time >= 0.8 ||
+    Math.hypot(p.x - trafficCache.x, p.z - trafficCache.z) > 100
+  ) {
+    trafficCache = { time, x: p.x, z: p.z, observations: sampleTraffic(ai.cars) }
+  }
+  return trafficCache.observations
+}
 const state = {
   ai,
   p,
@@ -113,12 +128,14 @@ const state = {
   weather,
   control,
   keys,
+  liveTraffic: currentTraffic,
   nav: directions(null),
   cab: false,
   pause: '',
   until: 0,
 }
 const railView = trains(scene, world, sound)
+streets.attach(scene)
 function directions(stop = state.stop) {
   const target = stop ?? job.target
   if (!target)
@@ -146,7 +163,12 @@ function directions(stop = state.stop) {
   }
   const nav = navCache.route
   nav.stop = stop
-  nav.seconds = driveTime(nav.timing, weather, job.loaded ? job.weight : 0, spec(job).artic)
+  Object.assign(
+    nav,
+    journeyEstimate(nav.timing, weather, job.loaded ? job.weight : 0, spec(job).artic, {
+      traffic: currentTraffic(),
+    }),
+  )
   if (job.free && !stop) startBooking(job, target, nav.seconds)
   return nav
 }
@@ -319,10 +341,17 @@ function recover() {
 }
 function openBoard(from, initial = false, mapView) {
   const approach = route(p.x, p.z, from, p.a, p.lift, true, true)
-  const travel = driveTime(approach.timing, weather, 0, spec(job).artic)
-  state.board = job.board(from, weather, travel)
+  const traffic = currentTraffic()
+  const estimate = journeyEstimate(approach.timing, weather, 0, spec(job).artic, { traffic })
+  const travel = estimate.seconds
+  state.board = job.board(from, weather, travel, {
+    traffic,
+    departureMinute: estimate.arrivalMinute,
+    departureSeconds: travel,
+  })
   state.board.distance = approach.dist
   state.board.travel = travel
+  state.board.trafficDelay = estimate.trafficDelay
   state.board.initial = initial
   state.board.mapView = mapView
   state.board.preview =
@@ -439,6 +468,7 @@ function action(key, choice) {
   }
   if (key === 'restore' && ['menu', 'title'].includes(state.pause)) {
     restore(state, choice)
+    trafficCache = null
     state.receipt = state.delivery = null
     state.workshop = state.workshopNotice = null
     state.financeBack = state.financeNotice = null
@@ -851,6 +881,7 @@ function draw(dt) {
   const t = p.trailer
   if (t && !trailerMesh) {
     trailerMesh = semiTrailer()
+    streets.attach(trailerMesh.root)
     scene.add(trailerMesh.root)
   }
   if (trailerMesh) {
