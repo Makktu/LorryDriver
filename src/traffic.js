@@ -650,30 +650,53 @@ export function createTraffic(terrain) {
     const here = [p.x, p.z]
     if (!origin || distance(here, origin) > 36 || Math.abs(minutes - minute) > 8) {
       const road = matchRoad(p.x, p.z, p.a, p.lift)
-      area = catchment(p, minutes, !road.outside && road.r.motor)
+      area = catchment(p, minutes, road.outside ? null : road.r)
       origin = here
       minute = minutes
     }
     const dist = (c) => Math.hypot(c.x - p.x, c.z - p.z)
-    const target = Math.min(cars.length - 3, Math.ceil(88 * (1 - Math.exp(-area.total / 145))))
-    const local = cars.filter((c) => dist(c) < 370)
+    const local = cars.filter((c) => !c.idle && dist(c) < 370)
+    const onCorridor = (c) => area.corridor(c.rules?.road ?? c.seedRoad)
+    const through = local.filter(onCorridor).length
+    // The regional pool also contains local streets. Reserve a reasonable
+    // share for the A/B road the player is driving, so those cars cannot
+    // exhaust the population budget and leave a busy corridor empty.
+    const corridorTarget = Math.min(30, Math.ceil(area.corridorTotal * 0.85))
+    const target = Math.min(
+      cars.length - 3,
+      Math.max(
+        Math.ceil(88 * (1 - Math.exp(-area.total / 145))),
+        corridorTarget + Math.min(18, Math.ceil((area.total - area.corridorTotal) * 0.45)),
+      ),
+    )
+    const needCorridor = through < corridorTarget
+    let replacement
     // Retire traffic at the edge of the view, never in front of the cab.
-    if (local.length > target) {
-      const edge = local.filter((c) => dist(c) > 245)
+    if (local.length > target || (local.length >= target && needCorridor)) {
+      const edge = local.filter((c) => dist(c) > 245 && (!onCorridor(c) || through > corridorTarget))
       const leave =
         edge.find((c) => (c.x - p.x) * Math.sin(c.a) - (c.z - p.z) * Math.cos(c.a) > 0) ?? edge[0]
-      if (leave) retire(leave)
-      return
+      if (!needCorridor) {
+        if (leave) retire(leave)
+        return
+      }
+      if (!leave && local.length >= target + 3) return
+      // Keep the side-road vehicle until a replacement can actually be
+      // placed on the corridor, which may be impossible at a junction.
+      replacement = leave
     }
-    if (local.length === target || !area.choices.length) return
+    if ((local.length === target && !needCorridor) || !area.choices.length) return
     // Reuse parked pool entries first so traffic approaching from just
     // outside the catchment remains on its way into view.
     const idle = cars.filter((c) => c.idle)
     const far = idle.length ? idle : cars.filter((c) => dist(c) > 400)
+    if (!far.length && replacement) far.push(replacement)
     if (!far.length) return
     for (let n = 0; n < 18; n++) {
-      const u = random() * area.total
-      const { r, lo, hi } = area.choices.find((o) => o.total >= u)
+      const prefer = needCorridor && n < 14
+      const u = random() * (prefer ? area.corridorTotal : area.total)
+      const { r, lo, hi } = (prefer ? area.corridorChoices : area.choices).find((o) => o.total >= u)
+      if (replacement && !area.corridor(r)) continue
       const s = lo + (hi - lo) * random()
       const pos = along(r, s)
       const d = distance(pos, here)
@@ -695,6 +718,8 @@ export function createTraffic(terrain) {
         c = far.find((v) => v.type !== 'bus')
         if (!c) continue
       }
+      if (replacement) retire(replacement)
+      if (!c.idle) retire(c)
       Object.assign(c, q, {
         amberDelay: amberDelay(),
         slow: null,
@@ -714,6 +739,8 @@ export function createTraffic(terrain) {
         v: r.mainline ? Math.min(c.desired * 0.85, (restriction(r, s)?.limit ?? r.limits[0]) * 0.43) : 5,
         length: lane.length,
         lane,
+        seedRoad: r,
+        rules: null,
         node: null,
       })
       break

@@ -15,14 +15,16 @@ export function demand(r, minutes) {
       : r.ring
         ? 32
         : r.kind.startsWith('trunk')
-          ? 22
-          : /primary|secondary/.test(r.kind)
-            ? 18
-            : r.kind === 'tertiary'
-              ? 12
-              : r.kind === 'living_street'
-                ? 2
-                : 5
+          ? 32
+          : r.kind.startsWith('primary')
+            ? 28
+            : r.kind.startsWith('secondary')
+              ? 22
+              : r.kind === 'tertiary'
+                ? 15
+                : r.kind === 'living_street'
+                  ? 2
+                  : 5
   const [x, z] = r.points[0]
   const night = r.motor ? 0.32 : 0.18
   return (
@@ -31,13 +33,20 @@ export function demand(r, minutes) {
     (towns.some(([, u, v]) => Math.hypot(x - u, z - v) < 1200) ? 1.22 : 1)
   )
 }
-export function catchment(p, minutes, motorway = false) {
+const arterial = (r) => r && !r.motor && /^(trunk|primary|secondary)/.test(r.kind)
+export function catchment(p, minutes, focus) {
   const choices = []
-  let total = 0
+  const corridorChoices = []
+  const motorway = focus?.motor
+  const corridor = (r) =>
+    arterial(focus) && arterial(r) && (focus.ref && r.ref ? focus.ref === r.ref : focus.name === r.name)
+  let total = 0,
+    corridorTotal = 0
   for (const r of localRoads(p.x, p.z, 370)) {
     // A driver on a motorway should experience the through traffic on
     // that corridor even where a town's local streets surround it.
-    const rate = demand(r, minutes) * (motorway ? (r.motor ? 1.15 : 0.65) : 1)
+    const through = corridor(r)
+    const rate = demand(r, minutes) * (motorway ? (r.motor ? 1.15 : 0.65) : through ? 1.1 : 1)
     for (const e of r.parts) {
       const dx = p.x - e.x,
         dz = p.z - e.z,
@@ -46,11 +55,16 @@ export function catchment(p, minutes, motorway = false) {
       const lo = Math.max(0, t - half),
         hi = Math.min(e.len, t + half)
       if (hi <= lo) continue
-      total += ((hi - lo) * rate) / 1000
+      const weight = ((hi - lo) * rate) / 1000
+      total += weight
       choices.push({ r, lo: e.s + lo, hi: e.s + hi, total })
+      if (through) {
+        corridorTotal += weight
+        corridorChoices.push({ r, lo: e.s + lo, hi: e.s + hi, total: corridorTotal })
+      }
     }
   }
-  return { choices, total }
+  return { choices, total, corridorChoices, corridorTotal, corridor }
 }
 // Some streets are split into opposing one-way ways which share both
 // endpoints. Their mapped centrelines can be closer than two bus mirrors.
@@ -130,6 +144,7 @@ export function journey(road, start, reverse, random) {
         const turn = wrap(along(r, rev ? r.len : 0)[2] + (rev ? Math.PI : 0) - incoming)
         const weight =
           (last.r.mainline && r.mainline ? 0.72 : 0) +
+          (arterial(last.r) && last.r.ref && r.ref === last.r.ref ? 0.9 : 0) +
           random() * 2 +
           Math.cos(turn) +
           (r.ring && last.r.ring ? 0.65 : 0)

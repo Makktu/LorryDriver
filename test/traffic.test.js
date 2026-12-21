@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createTraffic, overlaps, sizes } from '../src/traffic.js'
 import { makeWalkers } from '../src/people.js'
-import { makeYards, nearest, wrap, along, opening, roads } from '../src/map.js'
+import { makeYards, nearest, wrap, along, opening, roads, shortest, liftAt } from '../src/map.js'
 import { start, Dispatch, drive } from '../src/sim.js'
 const empty = () => {}
 test('regional traffic retires old journeys when the player streams into another town', () => {
@@ -45,6 +45,50 @@ test('motorways retain substantial overnight traffic while the morning peak rema
     const rush = density(495)
     assert(night >= 4.5, ref + ' overnight traffic is too sparse')
     assert(rush >= 12 && rush > night * 1.5, ref + ' morning peak is too sparse')
+  }
+})
+test('the A426 and nearby Leicester Road sustain daytime traffic during a continuous drive', () => {
+  const paths = [
+    ['A426', shortest('27128721', '15827157').path],
+    [
+      'B4065',
+      [roads.find((r) => r.ref === 'B4065' && r.name === 'Leicester Road' && r.len > 1000)].map((r) => ({
+        r,
+        from: r.from,
+      })),
+    ],
+  ]
+  for (const [ref, path] of paths) {
+    const ai = createTraffic()
+    let distance = 0,
+      samples = 0,
+      visible = 0,
+      opposing = 0,
+      gap = 0,
+      longestGap = 0
+    for (const { r, from } of path) {
+      const rev = r.from !== from
+      const speed = r.circle ? 7 : Math.min(20, r.limits[+rev] * 0.44704)
+      for (let s = 0; s < r.len; s += speed * 0.05) {
+        const u = rev ? r.len - s : s
+        const [x, z, heading] = along(r, u, (rev ? 1 : -1) * r.w * 0.5)
+        const a = heading + (rev ? Math.PI : 0)
+        ai.update(0.05, { x, z, a, v: speed, lift: liftAt(r, u) }, [], { minutes: 900 })
+        distance += speed * 0.05
+        if (distance < 80 || r.ref !== ref) continue
+        const local = ai.cars.filter(
+          (c) => !c.idle && Math.hypot(c.x - x, c.z - z) < 218 && c.rules?.road?.ref === ref,
+        )
+        visible += local.length
+        opposing += local.filter((c) => Math.cos(c.a - a) < -0.6).length
+        samples++
+        gap = local.length ? 0 : gap + speed * 0.05
+        longestGap = Math.max(longestGap, gap)
+      }
+    }
+    assert(samples > 500 && visible / samples >= 5, ref + ' traffic is too sparse')
+    assert(opposing / samples >= 1.5, ref + ' has too little oncoming traffic')
+    assert(longestGap < 100, ref + ' was empty for ' + longestGap.toFixed(0) + ' metres')
   }
 })
 test('Traffic passes a parked lorry on the left, queues behind it and never overlaps', () => {
