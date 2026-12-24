@@ -741,7 +741,8 @@ function action(key, choice) {
       sound.muted = !sound.muted
       break
     case 'h':
-      sound.play('horn')
+      sound.pressHorn(job.tier)
+      ai.honk(p)
       break
     case 'b':
       if (!job.wait && !p.filling) {
@@ -766,11 +767,16 @@ window.addEventListener('keydown', (e) => {
   if (k === ' ' || k.startsWith('arrow')) e.preventDefault()
   if (!e.repeat) action(k)
 })
-window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()))
+window.addEventListener('keyup', (e) => {
+  const key = e.key.toLowerCase()
+  keys.delete(key)
+  if (key === 'h') sound.releaseHorn()
+})
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && !state.pause) pause('menu')
 })
 window.addEventListener('blur', () => {
+  sound.releaseHorn(true)
   keys.clear()
   if (!state.pause && p.metres > 0.1) pause('menu')
 })
@@ -983,7 +989,8 @@ function frame(now) {
         break
       }
       walkers.update(step, p, ai.cars)
-      ai.update(step, p, ai.people, weather, world)
+      const impatient = ai.update(step, p, ai.people, weather, world)
+      if (impatient) sound.trafficHorn(impatient, p, state.cab)
       if (p.indicator) {
         signalAngle += wrap(p.a - a) * p.indicator
         if (signalAngle > 0.56 && Math.abs(p.steer) < 0.13) p.indicator = 0

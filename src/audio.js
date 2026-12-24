@@ -1,4 +1,31 @@
-// All effects are synthesised locally. The motor follows six combustion pulses per two revolutions.
+import car from './horns/car.wav?inline'
+import bike from './horns/bike.wav?inline'
+import city from './horns/city.wav?inline'
+import regional from './horns/regional.wav?inline'
+import atlas from './horns/atlas.wav?inline'
+import meridian from './horns/meridian.wav?inline'
+import titan from './horns/titan.wav?inline'
+
+// Fleet order. Tune the sampled electric discs and air trumpets by ear.
+// Each clip contains the attack, then a phase-matched loop from 250 ms.
+const horns = [
+  [city, 0.9, 0.82],
+  [regional, 0.96, 0.88],
+  [atlas, 0.61, 0.98],
+  [meridian, 0.76, 1.04],
+  [titan, 0.88, 1.12],
+]
+
+// Sample, pitch, gain and typical press length in seconds.
+const trafficHorns = {
+  bike: [bike, 1.12, 0.62, 0.14],
+  car: [car, 1.06, 0.72, 0.2],
+  estate: [car, 0.94, 0.78, 0.23],
+  van: [city, 0.98, 0.78, 0.24],
+  bus: [regional, 0.84, 0.89, 0.31],
+  lorry: [titan, 0.92, 0.96, 0.34],
+}
+
 export class Sound {
   muted = false
   start() {
@@ -10,6 +37,18 @@ export class Sound {
     const master = (this.master = c.createGain())
     master.gain.value = 0
     master.connect(c.destination)
+    this.horns = new Map()
+    for (const [url] of [...horns, ...Object.values(trafficHorns)]) {
+      if (this.horns.has(url)) continue
+      const bytes = Uint8Array.from(atob(url.split(',')[1]), (ch) => ch.charCodeAt(0))
+      this.horns.set(
+        url,
+        c.decodeAudioData(bytes.buffer).catch((error) => {
+          console.warn('Horn sample unavailable', error)
+          return null
+        }),
+      )
+    }
     this.low = c.createBiquadFilter()
     this.low.type = 'lowpass'
     this.low.connect(master)
@@ -55,6 +94,69 @@ export class Sound {
       return gain
     })
   }
+  async trafficHorn(driver, p, cab) {
+    if (!this.ctx || this.muted) return
+    const [sample, rate, gain, duration] = trafficHorns[driver.type]
+    const buffer = await this.horns.get(sample)
+    if (!buffer || this.muted) return
+    const c = this.ctx
+    const dx = driver.x - p.x,
+      dz = driver.z - p.z
+    const distance = Math.max(1, Math.hypot(dx, dz))
+    const pan = c.createStereoPanner()
+    pan.pan.value = (dx * Math.cos(p.a) + dz * Math.sin(p.a)) / distance
+    const filter = c.createBiquadFilter()
+    filter.frequency.value = cab ? 1750 : 6500
+    filter.connect(pan).connect(this.master)
+    const pitch = rate * (0.95 + (driver.id % 11) * 0.01)
+    const level = gain * Math.min(1, 13 / distance)
+    const tap = (start, length) => {
+      const source = c.createBufferSource()
+      const volume = c.createGain()
+      source.buffer = buffer
+      source.playbackRate.value = pitch
+      source.connect(volume).connect(filter)
+      volume.gain.setValueAtTime(level, start)
+      volume.gain.setTargetAtTime(0, start + length, 0.018)
+      source.start(start)
+      source.stop(start + length + 0.11)
+    }
+    const length = duration * (0.7 + Math.random() * 0.65)
+    tap(c.currentTime, length)
+    if (Math.random() < 0.22) tap(c.currentTime + length + 0.13, length * 0.85)
+  }
+  async pressHorn(tier = 0) {
+    if (this.muted || this.horn) return
+    const voice = (this.horn = {})
+    const buffer = await this.horns.get(horns[tier][0])
+    if (!buffer || voice.cancelled || this.muted) return
+    const c = this.ctx
+    const [, rate, level] = horns[tier]
+    const source = c.createBufferSource()
+    const volume = c.createGain()
+    source.buffer = buffer
+    source.playbackRate.value = rate
+    source.loop = true
+    source.loopStart = 0.25
+    volume.gain.value = level
+    source.connect(volume).connect(this.master)
+    const start = c.currentTime
+    source.start(start)
+    voice.stop = (cancel) => {
+      const end = cancel ? c.currentTime : Math.max(c.currentTime, start + 0.135)
+      volume.gain.setTargetAtTime(0, end, cancel ? 0.005 : 0.025)
+      source.stop(end + 0.15)
+    }
+    if (voice.released) voice.stop(false)
+  }
+  releaseHorn(cancel = false) {
+    const voice = this.horn
+    if (!voice) return
+    this.horn = null
+    voice.cancelled = cancel
+    voice.released = true
+    voice.stop?.(cancel)
+  }
   play(type) {
     if (!this.ctx || this.muted) return
     const c = this.ctx
@@ -97,9 +199,6 @@ export class Sound {
         note(715, 0.49, 0.19, 0, 'noise')
         note(235, 0.19, 0.115, 0.028, 'noise')
         break
-      case 'horn':
-        for (const f of [166, 208]) note(f, 1.15, 0.31, 0, 'sawtooth', f - 2)
-        break
       case 'tick':
         note(1450, 0.085, 0.36, 0, 'noise')
         note(699, 0.064, 0.117)
@@ -135,6 +234,7 @@ export class Sound {
   }
   update(p, cab, paused, weather) {
     if (!this.ctx) return
+    if (paused || this.muted) this.releaseHorn(true)
     const t = this.ctx.currentTime
     this.master.gain.setTargetAtTime(paused || this.muted ? 0 : cab ? 0.21 : 0.38, t, 0.07)
     this.low.frequency.setTargetAtTime((cab ? 220 : 460) + p.engineLoad * 198, t, 0.04)

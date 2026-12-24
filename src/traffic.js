@@ -305,7 +305,7 @@ function poseAt(c, d) {
 function squeeze(c, clock) {
   if (
     c.slow != null &&
-    clock - c.slow > 5 &&
+    (c.prompted || clock - c.slow > 5) &&
     !c.rules.road?.oneway &&
     c.near.some((b) => {
       if (b.v > 0.4 || Math.cos(b.a - c.a) > -0.1) return false
@@ -356,7 +356,7 @@ function negotiate(cars, clock, p, people) {
     }
     c.still ??= clock
 
-    if (clock - c.still > 1.6 && clock >= (c.retry ?? 0)) waiting.push(c)
+    if ((c.prompted || clock - c.still > 1.6) && clock >= (c.retry ?? 0)) waiting.push(c)
   }
   if (!waiting.length) return
   const outside = [p, ...people]
@@ -377,7 +377,7 @@ function negotiate(cars, clock, p, people) {
     // prerequisite for the second. Try a shorter manoeuvre in that case.
     // A long enough first attempt to carry a long body through a turn.
     for (const span of [20 + c.d, 6, 3]) {
-      if (span < 9 + c.d && clock - c.still < 6) break
+      if (span < 9 + c.d && !c.prompted && clock - c.still < 6) break
       const path = []
       const reach = Math.min(span, c.rules.stop)
       if (reach < 2) continue
@@ -608,7 +608,17 @@ function safeSpeed(c, near, p, people, conditions) {
         // creep past with less side clearance. Keep the hard body check.
         const passing = b.lane && Math.cos(q.a - b.a) < -0.8 && c.v < 3 && b.v < 3
         const tight = pullingAway || (c.move?.lead === c && b.move === c.move && b.v < 0.4 && c.v < 2.5)
-        const gap = b.walker ? 0.52 : tight ? 0.11 : passing ? 0.14 : 0.38
+        // A prompted driver may creep past a stationary neighbour, or
+        // away from a bumper close behind. Keep the normal forward gap,
+        // pedestrian checks, predicted conflicts and hard body clearance.
+        const edging =
+          c.prompted &&
+          !b.walker &&
+          Math.abs(b.v ?? 0) < 0.15 &&
+          (behind(c, b) ||
+            (b.lane && Math.abs((b.x - c.x) * Math.cos(c.a) + (b.z - c.z) * Math.sin(c.a)) > c.w + b.w))
+        if (edging && overlaps(q, b, 0.38)) target = Math.min(target, 1.5)
+        const gap = b.walker ? 0.52 : tight ? 0.11 : edging ? 0.16 : passing ? 0.14 : 0.38
         if (overlaps(q, b, gap)) {
           clearance = Math.min(clearance, Math.max(0, d - (tight ? 0.65 : 1.8 + extraGap)))
           break
@@ -715,7 +725,7 @@ function slideTraffic(c, dt, grip, cars, p, people, world) {
   }
 }
 
-export function createTraffic(terrain) {
+export function createTraffic(terrain, hornRandom = Math.random) {
   const cars = [],
     random = rng(321),
     driverRandom = rng(84721),
@@ -797,6 +807,10 @@ export function createTraffic(terrain) {
     origin,
     minute = -1
   function retire(c, releaseRoute = true) {
+    if (c === follower) follower = undefined
+    c.complaint = null
+    c.horn = null
+    c.prompted = false
     c.shunt = null
     c.pullClear = 0
     c.idle = true
@@ -932,8 +946,151 @@ export function createTraffic(terrain) {
     claims = new Set()
   let clock = 0,
     think = 0
+  // Only the nearest driver in our path hears this as a personal cue.
+  // One decision per stop, including refusals. Repeated toots can't reroll it.
+  function honk(p) {
+    let first,
+      gap = 18
+    for (const c of cars) {
+      if (c.idle || Math.abs((c.lift ?? 0) - (p.lift ?? 0)) > 3.8) continue
+      const dx = c.x - p.x,
+        dz = c.z - p.z
+      const ahead = dx * Math.sin(p.a) - dz * Math.cos(p.a)
+      const side = dx * Math.cos(p.a) + dz * Math.sin(p.a)
+      const distance = ahead - (p.d ?? 4.1) - c.d
+      if (ahead > 0 && distance < gap && Math.abs(side) < 1.65) {
+        first = c
+        gap = distance
+      }
+    }
+    prompt(first, p)
+  }
+  function prompt(first, sender) {
+    if (
+      !first ||
+      first.horn ||
+      first.shunt ||
+      first.move ||
+      first.v > 0.15 ||
+      Math.cos(first.a - sender.a) < 0.72
+    )
+      return
+    first.horn = {
+      at: hornRandom() < 0.6 ? clock + 0.3 + hornRandom() * 0.95 : Infinity,
+      s: first.s,
+    }
+  }
+  // Only the immediate follower can complain. Measure from the trailer
+  // when coupled, but check the road beyond the tractor for a real queue.
+  let follower,
+    due,
+    quietUntil = 0,
+    trafficQuietUntil = 0
+  function waitingBehind(active, p, people, player) {
+    const rear = p.trailer?.coupled ? p.trailer : p
+    let next,
+      nearest = 9
+    if (Math.abs(p.v) < 0.25) {
+      const sin = Math.sin(rear.a),
+        cos = Math.cos(rear.a)
+      for (const c of active) {
+        if (c.idle || Math.abs((c.lift ?? 0) - (rear.lift ?? 0)) > 3.8) continue
+        const dx = rear.x - c.x,
+          dz = rear.z - c.z
+        const gap = dx * sin - dz * cos - (rear.d ?? 4.1) - c.d
+        if (gap >= -0.3 && gap < nearest && Math.abs(dx * cos + dz * sin) < 1.65) {
+          next = c
+          nearest = gap
+        }
+      }
+    }
+    const c = next
+    if (c) {
+      const front = (p.x - c.x) * Math.sin(c.a) - (p.z - c.z) * Math.cos(c.a) + (p.d ?? 4.1) - c.d
+      // The follower's lane plan already includes signals, yield conflicts,
+      // blocked exits and railway gates. Don't count time spent waiting for them.
+      if (
+        c.shunt ||
+        c.move ||
+        c.v > 0.25 ||
+        c.target > 0.25 ||
+        Math.cos(c.a - rear.a) < 0.8 ||
+        c.rules.stop < front + 6
+      )
+        next = null
+      else {
+        const reach = (p.d ?? 4.1) + 5
+        const space = {
+          x: p.x + reach * Math.sin(p.a),
+          z: p.z - reach * Math.cos(p.a),
+          a: p.a,
+          d: 5,
+          w: 1.25,
+          lift: p.lift,
+        }
+        if (
+          c.near.some((b) => b !== p && !b.idle && overlaps(space, b, 0.3)) ||
+          (player !== p &&
+            (overlaps(space, player, 0.3) ||
+              (player.trailer && overlaps(space, player.trailer, 0.3)))) ||
+          people.some((b) => overlaps(space, b, 0.6)) ||
+          (p.trailer && !p.trailer.coupled && overlaps(space, p.trailer, 0.3))
+        )
+          next = null
+      }
+    }
+    return next
+  }
+  function impatientDriver(active, p, people) {
+    const next = waitingBehind(active, p, people, p)
+    if (next !== follower) {
+      follower = next
+      due = next && hornRandom() < 0.45 ? clock + 2.5 + 6 * hornRandom() : Infinity
+    }
+    if (next && clock >= due && clock >= quietUntil) {
+      due = Infinity
+      quietUntil = clock + 15
+      return next
+    }
+  }
+  // Use the leader’s existing neighbourhood, not another all-pairs scan.
+  // Hold the patience choice through brief interruptions to the clear gap.
+  function trafficComplaint(active, p, people, playerToot) {
+    let sender
+    if (playerToot) trafficQuietUntil = clock + 10
+    for (const lead of active) {
+      if (lead.idle || lead.shunt || lead.v > 0.15 || lead.horn) {
+        lead.complaint = null
+        continue
+      }
+      const driver =
+        !lead.move &&
+        lead.rules.stop >= 6 &&
+        lead.target <= 0.25 &&
+        waitingBehind(lead.near, lead, people, p)
+      if (!driver || driver === follower || Math.cos(lead.a - driver.a) < 0.8) {
+        if (lead.complaint) lead.complaint.since = clock
+        continue
+      }
+      if (lead.complaint?.driver !== driver) {
+        lead.complaint = {
+          driver,
+          since: clock,
+          patience: hornRandom() < 0.35 ? 3 + 6 * hornRandom() : Infinity,
+        }
+      }
+      const { since, patience } = lead.complaint
+      if (clock < trafficQuietUntil || clock - since < patience) continue
+      prompt(lead, driver)
+      trafficQuietUntil = clock + 12
+      // Distant drivers still react outside earshot.
+      if ((driver.x - p.x) ** 2 + (driver.z - p.z) ** 2 < 95 ** 2) sender = driver
+    }
+    return sender
+  }
   let conditions
   function update(dt, p, people = [], weather, world) {
+    let toot
     clock += dt
     updateCrossings(clock, dt, p, cars)
     think -= dt
@@ -949,6 +1106,8 @@ export function createTraffic(terrain) {
       conditions = drivingConditions(weather)
       const active = cars.filter((c) => !c.idle)
       for (const c of active) {
+        if (c.horn && (c.shunt || c.v > 1.6 || Math.abs(c.s - c.horn.s) > 3)) c.horn = null
+        c.prompted = !!c.horn && clock >= c.horn.at && clock < c.horn.at + 3
         c.lane.extend?.(c.s + (c.v > 13 ? 250 : 80))
         const node = upcoming(c)
         if (c.node?.id !== node?.id) c.arrival = clock
@@ -983,6 +1142,9 @@ export function createTraffic(terrain) {
         c.target = safeSpeed(c, c.near, p, walkers, conditions)
       }
       for (const id of owners.keys()) if (!claims.has(id)) owners.delete(id)
+      toot = impatientDriver(active, p, people)
+      const nearby = trafficComplaint(active, p, people, toot)
+      toot ??= nearby
       think = 0.1
     }
     for (const c of cars) {
@@ -1045,8 +1207,11 @@ export function createTraffic(terrain) {
           : 0
       c.blink = clock % 0.72 < 0.36 ? (c.lane.indicator?.(c.s) ?? normal) : 0
     }
+    return toot
   }
   function reset(time) {
+    follower = undefined
+    quietUntil = trafficQuietUntil = 0
     clock = time
     replenish = think = 0
     origin = undefined
@@ -1061,5 +1226,5 @@ export function createTraffic(terrain) {
       c.stoppedAt = null
     }
   }
-  return { cars, update, reset, time: () => clock }
+  return { cars, update, reset, honk, time: () => clock }
 }
