@@ -2,7 +2,7 @@ import { kerbTravel } from './kerbs.js'
 import { posts, streetPlate, clearKerb, freeOfPosts, gantrySpan } from './roadside.js'
 import { barrierBatch, barrierEdge, barrierSpans, clearBarrier } from './barriers.js'
 import { ironBridge, approachWalls, schoolFence } from './st-james.js'
-import { parkingSite, carPark, site, driveway } from './precinct-parking.js'
+import { parkingSite, carPark, site } from './precinct-parking.js'
 import { deckLift, deckRoads, deckPoint } from './decks.js'
 import { stations } from './fuel.js'
 import { forecourt } from './forecourt.js'
@@ -11,7 +11,7 @@ import { groundCover, coverAt, countryside, railTexture, verges, hedgeLeaves } f
 import { clearFront } from './heritage.js'
 import { gantries } from './gantries.js'
 import { motorwayFurniture } from './motorway-art.js'
-import { roundel, markings, signalHeads, clearPaint } from './markings.js'
+import { roundel, markings, signalHeads } from './markings.js'
 import * as T from 'three'
 import {
   cube,
@@ -400,7 +400,6 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
         verges(tile, rural, r, { frame, solid, terrain, cover, owns, built, inYard })
         continue
       }
-      const major = r.name === 'St James Lane'
       if (r.ring) {
         if (r.exit) {
           const [x, z, a] = along(r, Math.max(0, r.len - 20))
@@ -454,20 +453,6 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
             }
           }
         }
-        if (major)
-          for (let s = 0.5; s < r.len; s += 1) {
-            if (!clear(s)) continue
-            const [x, z, a] = along(r, s, side * (r.w + 0.11))
-            if (!owns(x, z) || nearby(x, z, r).d < 5.3 || inYard(x, z)) continue
-            if (!clearPaint(r, s, x, z, a, 0.225, 1)) continue
-            if (parking && driveway(x, z)) continue
-            if (clearPaint(r, s, ...along(r, s, side * (r.w - 0.45)), 0.3, 1.02)) {
-              for (const k of [0.36, 0.55]) {
-                const [X, Z] = along(r, s, side * (r.w - k))
-                add('box', X, 0.014, Z, 0.09, 0.008, 1.02, 0xffcd50, -a)
-              }
-            }
-          }
         for (let s = side === -1 ? 16 : 35; s < r.len - 6; s += 52) {
           const [x, z, a] = along(r, s, side * (r.w + 0.89))
           if (!owns(x, z) || inYard(x, z, 1) || built(x, z, 0.65) || nearby(x, z, r).d < 7) continue

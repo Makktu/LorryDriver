@@ -71,14 +71,19 @@ function neighbours(e) {
 
 function corner(a, b, x, z, h) {
   const dot = a.nx * b.nx + a.nz * b.nz
-  if (dot > 0.998 || dot < -0.9999) return
+  if (dot > 0.999999995 || dot < -0.9999) return
   const angle = Math.acos(dot),
     tan = Math.tan(angle / 2)
   // The two normals point into the same pavement on an inside corner.
   if ((a.e.dx * b.nx + a.e.dz * b.nz) * a.dir < 0 || (b.e.dx * a.nx + b.e.dz * a.nz) * b.dir < 0) return
   // Narrow islands need a tighter return. Keep the swept area clear of
   // signal heads and signposts, even when one sits near the old tip.
-  let length = Math.min(3.6 * tan, 5, a.room * 0.48, b.room * 0.48)
+  const through = a.e.r === b.e.r || a.e.r.name === b.e.r.name
+  // Ordinary bends need a much longer tangent than a junction return.
+  // Limit the displacement from the original road to keep its alignment.
+  const reach =
+    through && angle < 0.65 ? Math.min(5, 0.18 / Math.tan(angle / 4)) : Math.min(3.6 * tan, 5)
+  let length = Math.min(reach, a.room * 0.48, b.room * 0.48)
   const scale = Math.hypot(a.nx + b.nx, a.nz + b.nz)
   const ux = (a.nx + b.nx) / scale,
     uz = (a.nz + b.nz) / scale
@@ -90,7 +95,7 @@ function corner(a, b, x, z, h) {
       break
     }
   }
-  if (length < 0.15) return
+  if (length < 0.015) return
   const radius = length / tan
   if (radius < 0.025) return
   // Taper both straight sections into a narrow island nose so the back
@@ -101,7 +106,7 @@ function corner(a, b, x, z, h) {
   const from = Math.atan2(a.nz, a.nx),
     turn = wrap(Math.atan2(b.nz, b.nx) - from)
   const points = []
-  for (let i = 0, n = Math.max(3, Math.ceil(angle / 0.17)); i <= n; i++) {
+  for (let i = 0, n = Math.max(3, Math.ceil(angle / 0.1), Math.ceil((length * 2) / 1.2)); i <= n; i++) {
     const u = from + (turn * i) / n,
       nx = Math.cos(u),
       nz = Math.sin(u)
@@ -114,12 +119,56 @@ function corner(a, b, x, z, h) {
     p.run[p.dir === 1 ? 'start' : 'end'] += length * p.dir
     if (width < 0.22) p.run[p.dir === 1 ? 'startWidth' : 'endWidth'] = width
   }
-  return { x, z, h, points, radius, ux, uz }
+  return { x, z, h, points, radius, ux, uz, yellow: yellow(a.e) && yellow(b.e) }
+}
+
+const yellow = (e) => e.r.name === 'St James Lane'
+
+// An outside join used to be a short segment of the road end disc. Extend
+// its radius along both tangents, retaining the disc at clipped junctions.
+function roundOutside(b, tips) {
+  const { turn, from, radius, x, z } = b
+  const angle = Math.abs(turn)
+  const first = tips
+    .get(b.first)
+    ?.find((p) => p.dir === b.startDir && p.nx * Math.cos(from) + p.nz * Math.sin(from) > 0.99999)
+  const last = tips
+    .get(b.last)
+    ?.find(
+      (p) => p.dir === b.endDir && p.nx * Math.cos(from + turn) + p.nz * Math.sin(from + turn) > 0.99999,
+    )
+  // At a T or fork, only the uninterrupted outside edge has both
+  // exposed tangents. Never bridge an open entrance on the other side.
+  if (b.junction && (!first || !last || first.used || last.used)) return false
+  if (first) first.used = true
+  if (last) last.used = true
+  let trim = 0
+  if (first && last && angle < 0.65) {
+    // Keep the old asphalt edge underneath the 22 cm kerb top.
+    trim = Math.min(5, 0.17 / Math.tan(angle / 4), first.room * 0.48, last.room * 0.48)
+    for (const p of [first, last]) p.run[p.dir === 1 ? 'start' : 'end'] += trim * p.dir
+  }
+  const extra = trim / Math.tan(angle / 2)
+  const shift = extra / Math.cos(angle / 2)
+  const cx = x - shift * Math.cos(from + turn / 2),
+    cz = z - shift * Math.sin(from + turn / 2)
+  const n = Math.max(2, Math.ceil(angle / 0.1), Math.ceil(((radius + extra) * angle) / 1.2))
+  b.points = []
+  for (let i = 0; i <= n; i++) {
+    const a = from + (turn * i) / n,
+      nx = Math.cos(a),
+      nz = Math.sin(a)
+    b.points.push({ x: cx + (radius + extra) * nx, z: cz + (radius + extra) * nz, nx, nz })
+  }
+  b.yellow = yellow(b.first) && yellow(b.last)
+  b.trim = trim
+  return true
 }
 
 export function pavementPlan(roads, tile, country) {
   const runs = [],
     corners = [],
+    tips = new Map(),
     ends = new Map(),
     bends = []
   const paved = (r) => !r.motor && (!country || r.profile || r.ring)
@@ -135,6 +184,7 @@ export function pavementPlan(roads, tile, country) {
       const near = neighbours(e)
       for (const side of [-1, 1])
         for (const run of exposed(e, side, near)) {
+          run.yellow = yellow(e)
           runs.push(run)
           const room = run.end - run.start
           for (const dir of [-1, 1]) {
@@ -144,6 +194,10 @@ export function pavementPlan(roads, tile, country) {
               h = liftAt(r, e.s + t)
             const key = Math.round(x * 1000) + ',' + Math.round(z * 1000)
             const a = { run, dir, e, nx: run.nx, nz: run.nz, room, h }
+            if (t === (dir === 1 ? 0 : e.len)) {
+              if (!tips.has(e)) tips.set(e, [])
+              tips.get(e).push(a)
+            }
             const b = ends.get(key)
             if (!b) ends.set(key, a)
             else if (Math.abs(h - b.h) < 1) {
@@ -153,45 +207,43 @@ export function pavementPlan(roads, tile, country) {
             }
           }
         }
-      // The outside of a bend follows the round end cap already in the road mesh.
-      let next = r.parts[i + 1],
-        sign = 1
-      if (!next && graph[r.to].length === 2) {
-        const other = graph[r.to].find(([, o]) => o !== r)?.[1]
-        if (other && paved(other) && other.w === r.w && (other.from === r.to || other.index > r.index)) {
-          sign = other.from === r.to ? 1 : -1
-          next = sign === 1 ? other.parts[0] : other.parts.at(-1)
+      // Traverse each pair once, regardless of the stored direction of
+      // either way. A through road may be split at every minor side road.
+      function outside(next, startDir, endDir, junction = false) {
+        const start = e.a + (startDir === 1 ? Math.PI : 0)
+        const turn = wrap(next.a + (endDir === -1 ? Math.PI : 0) - start)
+        if (Math.abs(turn) < 0.0001 || (junction && Math.abs(turn) > 0.95)) return
+        const t = startDir === 1 ? 0 : e.len
+        bends.push({
+          first: e,
+          last: next,
+          startDir,
+          endDir,
+          junction,
+          x: e.x + e.dx * t,
+          z: e.z + e.dz * t,
+          h: liftAt(r, e.s + t),
+          radius: r.w,
+          from: start + (turn > 0 ? Math.PI : 0),
+          turn,
+        })
+      }
+      function connect(node, dir) {
+        for (const [, other] of graph[node]) {
+          if (other.index <= r.index || !paved(other) || other.w !== r.w) continue
+          const forward = other.from === node
+          outside(
+            forward ? other.parts[0] : other.parts.at(-1),
+            dir,
+            forward ? 1 : -1,
+            graph[node].length > 2,
+          )
         }
       }
-      if (i === 0 && graph[r.from].length === 2) {
-        const prev = graph[r.from].find(([, o]) => o !== r)?.[1]
-        if (prev && paved(prev) && prev.w === r.w && prev.from === r.from && prev.index > r.index) {
-          const start = prev.parts[0].a + Math.PI,
-            turn = wrap(e.a - start)
-          if (Math.abs(turn) > 0.002)
-            bends.push({
-              x: e.x,
-              z: e.z,
-              h: liftAt(r, 0),
-              radius: r.w,
-              from: start + (turn > 0 ? Math.PI : 0),
-              turn,
-            })
-        }
-      }
-      if (next) {
-        const turn = wrap(next.a + (sign < 0 ? Math.PI : 0) - e.a)
-        if (Math.abs(turn) > 0.002)
-          bends.push({
-            x: e.x + e.dx * e.len,
-            z: e.z + e.dz * e.len,
-            h: liftAt(r, e.s + e.len),
-            radius: r.w,
-            from: e.a + (turn > 0 ? Math.PI : 0),
-            turn,
-          })
-      }
+      if (i === 0) connect(r.from, 1)
+      if (i + 1 < r.parts.length) outside(r.parts[i + 1], -1, 1)
+      else connect(r.to, -1)
     }
   }
-  return { runs, corners, bends }
+  return { runs, corners, bends: bends.filter((b) => roundOutside(b, tips)) }
 }

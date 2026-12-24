@@ -1,3 +1,4 @@
+import { roadLines } from './markings.js'
 import { indexKerb } from './kerbs.js'
 import { pavementPlan } from './pavements.js'
 import { clearKerb } from './roadside.js'
@@ -39,14 +40,24 @@ export function surfaceMaterials(grass, stone, asphalt, wearMap, paving) {
     depthWrite: false,
   })
   wearMap.channel = 1
-  return { shoulder: material(0x505559, asphalt), grassMat, foot, edge, road, concrete, wear }
+  return {
+    whitePaint: material(0xfff9e5, null),
+    yellowPaint: material(0xffcd50, null),
+    shoulder: material(0x505559, asphalt),
+    grassMat,
+    foot,
+    edge,
+    road,
+    concrete,
+    wear,
+  }
 }
 export function* surfaces(
   scene,
   terrain,
   ground,
   cells,
-  { shoulder, grassMat, foot, edge, road, concrete, wear },
+  { whitePaint, yellowPaint, shoulder, grassMat, foot, edge, road, concrete, wear },
   yards,
   roads,
   tile,
@@ -154,15 +165,41 @@ export function* surfaces(
       }
     }
   }
+  // Batch all longitudinal markings in this tile. Both edges of each
+  // ribbon use the same deck and terrain sampling as the road beneath.
+  if (whitePaint)
+    for (const r of roads) {
+      yield
+      roadLines(r, owns, (points, w) => {
+        const b = batch(x, z, whitePaint, -6)
+        for (const [i, p] of points.entries()) {
+          const k = b.pos.length / 3
+          for (const l of [-w / 2, w / 2]) surfacePoint(b, p.x + p.nx * l, p.z + p.nz * l, r, p.s, 0.033)
+          if (i) b.indices.push(k - 2, k - 1, k, k, k - 1, k + 1)
+        }
+      })
+    }
   // One indexed kerb strip per run. Its face, top and back share the
   // same cross sections on slopes, including the tangent points of turns.
   const { runs, corners, bends } = pavementPlan(roads, tile, country)
   let kerb
   const access = (x, z) => inYard(x, z) || (parking && driveway(x, z))
   let previous
-  function section(sample, h, join) {
+  function section(sample, h, join, yellow) {
     const { x, z, nx, nz, width = 0.22 } = sample
     if (join && kerbs) indexKerb(kerbs, previous, sample, h)
+    // Two 90 mm ribbons with a 100 mm gap. The same normals drive
+    // the raised face, collision edge and both sides of each paint strip.
+    if (yellow && yellowPaint) {
+      const paint = batch(x, z, yellowPaint, -7)
+      const k = paint.pos.length / 3
+      for (const offset of [0.315, 0.405, 0.505, 0.595]) {
+        const u = x - offset * nx,
+          v = z - offset * nz
+        point(paint, u, v, deckLift(u, v, h) + 0.018)
+      }
+      if (join) for (const j of [k, k + 2]) paint.indices.push(j - 4, j - 3, j, j, j - 3, j + 1)
+    }
     previous = sample
     kerb ??= batch(x, z, edge, -11)
     const base = kerb.pos.length / 3
@@ -183,7 +220,7 @@ export function* surfaces(
       }
   }
   let remaining = 48
-  for (const { e, x, z, nx, nz, start, end, startWidth, endWidth } of runs) {
+  for (const { e, x, z, nx, nz, start, end, startWidth, endWidth, yellow } of runs) {
     let join = false
     if (!--remaining) {
       yield
@@ -210,6 +247,7 @@ export function* surfaces(
           },
           liftAt(e.r, e.s + t),
           join,
+          yellow,
         )
       if (!join) {
         sample(a)
@@ -219,8 +257,12 @@ export function* surfaces(
     }
   }
   yield
-  for (const { x, z, h, points, radius, ux, uz } of corners) {
+  for (const { x, z, h, points, radius, ux, uz, yellow } of corners) {
     if (!owns(x, z)) continue
+    if (!--remaining) {
+      yield
+      remaining = 48
+    }
     const asphalt = batch(x, z, road, -10)
     const n = points.length - 1
     // Fill the original square corner up to the new arc. The outer edge
@@ -247,24 +289,23 @@ export function* surfaces(
         join = false
         continue
       }
-      section(p, h, join)
+      section(p, h, join, yellow)
       join = true
     }
   }
-  for (const { x, z, h, radius, from, turn } of bends) {
+  for (const { x, z, h, points, trim, yellow } of bends) {
     if (!owns(x, z)) continue
+    if (!--remaining) {
+      yield
+      remaining = 48
+    }
     let join = false
-    for (let i = 0, n = Math.ceil(Math.abs(turn) / 0.16); i <= n; i++) {
-      const a = from + (turn * i) / n,
-        nx = Math.cos(a),
-        nz = Math.sin(a)
-      const u = x + nx * radius,
-        v = z + nz * radius
-      if (access(u, v) || !clearKerb(u, v, h, -0.015)) {
+    for (const p of points) {
+      if (access(p.x, p.z) || (!trim && !clearKerb(p.x, p.z, h, -0.015))) {
         join = false
         continue
       }
-      section({ x: u, z: v, nx, nz }, h, join)
+      section(p, h, join, yellow)
       join = true
     }
   }

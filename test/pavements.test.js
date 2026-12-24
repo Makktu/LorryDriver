@@ -19,7 +19,13 @@ test('Central Avenue joins both kerbs to West Avenue with tangent returns and co
     id = home(x, z)
   const { tile, near } = area(id)
   const { runs, corners } = pavementPlan(near, tile, false)
-  const turns = corners.filter((c) => Math.hypot(c.x - x, c.z - z) < 7 && c.points.length > 5)
+  // Identify turns by heading change. The shallow bend opposite the
+  // entrance now has as many samples as one of the junction returns.
+  const turns = corners.filter((c) => {
+    const first = c.points[0],
+      last = c.points.at(-1)
+    return Math.hypot(c.x - x, c.z - z) < 7 && first.nx * last.nx + first.nz * last.nz < 0.9
+  })
   assert.equal(turns.length, 2)
   for (const c of turns) {
     assert.ok(c.radius > 2.35)
@@ -88,7 +94,12 @@ test('kerb curves across the network stay outside traffic lanes and clear signpo
   let count = 0
   for (const id of tiles) {
     const { tile, near } = area(id)
-    const { runs, corners } = pavementPlan(near, tile, false)
+    const { runs, corners, bends } = pavementPlan(near, tile, false)
+    for (const b of bends) {
+      if (!b.trim || home(b.x, b.z) !== id) continue
+      // The old outside road edge remains under the 22 cm kerb.
+      for (const p of b.points) assert.ok(clearKerb(p.x, p.z, b.h, -0.18))
+    }
     for (const r of runs) assert.ok(r.end > r.start)
     for (const c of corners) {
       if (home(c.x, c.z) !== id) continue
@@ -101,4 +112,69 @@ test('kerb curves across the network stay outside traffic lanes and clear signpo
     }
   }
   assert.ok(count > 100000)
+})
+
+test('St James Lane paint and tyre contacts share both sweeps and the far kerb of a T', () => {
+  const id = home(...roads[5430].points[1])
+  const { near, tile } = area(id)
+  const { runs, bends, corners } = pavementPlan(near, tile, false)
+  const outside = bends.filter((b) => b.first.r === roads[5430])
+  assert.equal(outside.length, 3)
+  assert.ok(outside.some((b) => b.junction && b.last.r === roads[5431]))
+  const inside = corners.filter((c) => c.yellow && Math.hypot(c.x - 11220.8, c.z - 20220.52) < 6)
+  assert.equal(inside.length, 1)
+  const materials = { edge: {}, road: {}, foot: {}, wear: {}, grassMat: {}, yellowPaint: {} }
+  const ground = [],
+    kerbs = new Map()
+  for (const _ of surfaces(
+    { add() {} },
+    { height: () => 1 },
+    ground,
+    [],
+    materials,
+    [],
+    near,
+    tile,
+    (u, v) => home(u, v) === id,
+    false,
+    undefined,
+    undefined,
+    kerbs,
+  ))
+    void _
+  const mesh = ground.find((m) => m.material === materials.yellowPaint)
+  const pos = mesh.geometry.attributes.position
+  const dist = (i, j) => Math.hypot(pos.getX(i) - pos.getX(j), pos.getZ(i) - pos.getZ(j))
+  for (let i = 0; i < pos.count; i += 4) {
+    assert.ok(Math.abs(dist(i, i + 1) - 0.09) < 0.003)
+    assert.ok(Math.abs(dist(i + 1, i + 2) - 0.1) < 0.003)
+    assert.ok(Math.abs(dist(i + 2, i + 3) - 0.09) < 0.003)
+  }
+  for (const b of [...outside, ...inside]) {
+    assert.ok(b.points.length >= 6)
+    for (const p of [b.points[0], b.points.at(-1)]) {
+      assert.ok(
+        runs.some(
+          (r) =>
+            r.yellow &&
+            [r.start, r.end].some(
+              (t) =>
+                Math.hypot(r.x + t * r.e.dx - p.x, r.z + t * r.e.dz - p.z) < 0.001 &&
+                r.nx * p.nx + r.nz * p.nz > 0.99999,
+            ),
+        ),
+      )
+      // Arc and straight have coincident cross sections, including both painted lines.
+      let matches = 0
+      for (let i = 0; i < pos.count; i += 4)
+        if (Math.hypot(pos.getX(i) - p.x + 0.315 * p.nx, pos.getZ(i) - p.z + 0.315 * p.nz) < 0.002)
+          matches++
+      assert.equal(matches, 2)
+    }
+    const p = b.points[2],
+      q = b.points[3]
+    const x = (p.x + q.x) / 2,
+      z = (p.z + q.z) / 2
+    assert.ok(kerbTravel([{ kerbs }], x - p.nx * 0.1, z - p.nz * 0.1, p.nx * 0.2, p.nz * 0.2, 0) > 0.19)
+  }
 })

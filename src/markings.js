@@ -92,63 +92,209 @@ export function clearPaint(r, s, x, z, a, w, d) {
   }
   return true
 }
-const white = 0xfff9e5
-export function markings(r, { owns, add, frame, heads, scene, levelAt, signs }) {
-  function stripe(s, l, w, d, angle = 0) {
-    if (s < 0 || s > r.len) return
-    const [x, z, a] = along(r, s, l)
-    if (owns(x, z)) add('box', x, 0.027, z, w, 0.012, d, white, -a + angle)
+// Match the approach direction across a map split, never a side road.
+// Roundabouts are one clockwise path, even at nodes with several exits.
+function neighbour(r, end) {
+  const node = end ? r.to : r.from
+  const arms = graph[node]
+  if (!r.circle && arms.length !== 2) return
+  const other = arms.find(
+    ([, o]) => o !== r && !!o.circle === !!r.circle && (!r.circle || (end ? o.from : o.to) === node),
+  )?.[1]
+  if (!other) return
+  if (!r.circle && Math.abs(other.w - r.w) > 0.6) return
+  const forward = other.from === node
+  const part = forward ? other.parts[0] : other.parts.at(-1)
+  const sign = forward === end ? 1 : -1
+  return { dx: part.dx * sign, dz: part.dz * sign, len: part.len }
+}
+
+// Round each polyline vertex with a quadratic tangent to both arms. Move
+// the control point to the intersection of the offset lines so inner and
+// outer lanes meet their straight sections without a step.
+export function paintPath(r) {
+  const before = neighbour(r, false),
+    after = neighbour(r, true)
+  const joints = []
+  for (let i = 0; i <= r.parts.length; i++) {
+    const a = r.parts[i - 1] ?? before,
+      b = r.parts[i] ?? after
+    if (!a || !b) continue
+    const dot = a.dx * b.dx + a.dz * b.dz
+    if (dot < 0.2 || (!r.circle && (i === 0 || i === r.parts.length) && dot < 0.8)) continue
+    const turn = (a.dx * b.dz - a.dz * b.dx) / (1 + dot)
+    const span = Math.min(6, a.len * 0.5, b.len * 0.5)
+    const s = i === r.parts.length ? r.len : b.s
+    const x = i === r.parts.length ? a.x + a.len * a.dx : b.x
+    const z = i === r.parts.length ? a.z + a.len * a.dz : b.z
+    joints[i] = { a, b, turn, span, s, x, z }
   }
-  // Longitudinal markings yield to the junction and to its traffic
-  // controls. Stop bars, crossing blocks and give-way rows keep their
-  // simulation positions even on very short approach roads.
-  function line(s, l, w, d, col = white, angle = 0, solid = false) {
-    if (s < 0 || s > r.len) return
-    if (!angle && Math.abs(l) < r.w - 0.4) {
+  return (s, l) => {
+    let lo = 0,
+      hi = r.parts.length - 1
+    while (lo < hi) {
+      const m = (lo + hi) >> 1
+      if (s > r.parts[m].s + r.parts[m].len) lo = m + 1
+      else hi = m
+    }
+    const e = r.parts[lo],
+      d = s - e.s
+    const joint = joints[d <= e.len / 2 ? lo : lo + 1]
+    if (joint && Math.abs(s - joint.s) <= joint.span) {
+      const { a, b, turn, x, z } = joint
+      const shift = l * turn
+      const span = Math.min(joint.span, Math.max(shift + 0.4, 0.38 / Math.max(0.001, Math.abs(turn))))
+      // When the inside offset is tighter than the corner itself the
+      // two kerbs converge. Do not extend a line through the opposing arm.
+      if (span <= shift + 0.1) {
+        const norm = Math.hypot(a.dx + b.dx, a.dz + b.dz)
+        return {
+          s,
+          x: x - l * a.dz - shift * a.dx,
+          z: z + l * a.dx - shift * a.dz,
+          nx: -(a.dz + b.dz) / norm,
+          nz: (a.dx + b.dx) / norm,
+        }
+      }
+      if (Math.abs(s - joint.s) <= span) {
+        const t = 0.5 + (0.5 * (s - joint.s)) / span
+        const dx = a.dx * (1 - t) + b.dx * t,
+          dz = a.dz * (1 - t) + b.dz * t
+        const norm = Math.hypot(dx, dz)
+        const left = (1 - t) ** 2 * (span - shift),
+          right = t * t * (span - shift)
+        return {
+          s,
+          x: x - l * a.dz - (shift + left) * a.dx + right * b.dx,
+          z: z + l * a.dx - (shift + left) * a.dz + right * b.dz,
+          nx: -dz / norm,
+          nz: dx / norm,
+        }
+      }
+    }
+    return { s, x: e.x + d * e.dx - l * e.dz, z: e.z + d * e.dz + l * e.dx, nx: -e.dz, nz: e.dx }
+  }
+}
+
+export function roadLines(r, owns, emit) {
+  const lanes = laneCount(r)
+  const centre = !r.circle && !r.oneway && r.lanes > 1 && r.w >= 3.15
+  const edges = r.motor || r.ring || r.kind === 'trunk'
+  if (!centre && lanes < 2 && !edges) return
+  const path = paintPath(r)
+  function line(s, l, w, d, solid = false) {
+    const start = Math.max(0, s - d / 2),
+      end = Math.min(r.len, s + d / 2)
+    if (end - start < 1e-5) return
+    const mid = (start + end) / 2
+    const p = path(mid, l)
+    if (!owns(p.x, p.z)) return
+    if (Math.abs(l) < r.w - 0.4) {
       for (const c of r.controls) {
         if (c.kind === 'speed') continue
         const zebra = c.kind === 'zebra'
-        if (Math.abs(s - (zebra ? c.at : c.s)) < d / 2 + (zebra ? 2 : 0.65)) return
+        if (Math.abs(mid - (zebra ? c.at : c.s)) < (end - start) / 2 + (zebra ? 2 : 0.65)) return
       }
     }
-    const [x, z, a] = along(r, s, l)
-    if (!owns(x, z) || !clearPaint(r, s, x, z, a - angle, w, d)) return
-    // Don't leave a single isolated strip of solid paint in the middle
-    // of a divided junction or on a short link between two turnings.
+    const clear = (t, q) => clearPaint(r, t, q.x, q.z, Math.atan2(q.nz, q.nx), w, d)
+    if (!clear(mid, p)) return
     if (solid && r.len < 30) {
-      const continues = (t) => t >= 0 && t <= r.len && clearPaint(r, t, ...along(r, t, l), w, d)
+      const continues = (t) => t >= 0 && t <= r.len && clear(t, path(t, l))
       if (!continues(s - 1.8) && !continues(s + 1.8)) return
     }
-    add('box', x, 0.027, z, w, 0.012, d, col, -a + angle)
+    const count = Math.max(1, Math.ceil((end - start) / (r.circle ? 0.5 : 0.85)))
+    const points = []
+    for (let i = 0; i <= count; i++) {
+      const q = path(start + ((end - start) * i) / count, l)
+      const prev = points.at(-1)
+      if (!prev || (prev.x - q.x) ** 2 + (prev.z - q.z) ** 2 > 1e-8) points.push(q)
+    }
+    if (points.length < 2) return
+    // On the outside of a bend the painted arc can be longer than the
+    // centreline interval. Check its ends too, especially at flared exits.
+    for (const q of [points[0], points.at(-1)]) {
+      if (!clearPaint(r, q.s, q.x, q.z, Math.atan2(q.nz, q.nx), w, 0.01)) return
+    }
+    // Very short survey links can double back on themselves. Never
+    // submit an inverted quad across the inside of a hairpin.
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i],
+        dx = b.x - a.x,
+        dz = b.z - a.z
+      const inset = 0.5 * w * Math.abs(a.nx * b.nz - a.nz * b.nx)
+      if (dx * a.nz - dz * a.nx <= inset || dx * b.nz - dz * b.nx <= inset || dx * dx + dz * dz > 4)
+        return
+    }
+    emit(points, w, solid)
   }
-  const lanes = laneCount(r),
-    wide = lanes > 1
   const taper = (s) => r.taper && (r.merge ? r.len - s : s) < r.taper
   if (r.circle) {
+    // Fit an integer number of dash periods to the lap. A dash that
+    // straddles a split is clipped on both roads at the same cross section.
+    const length = r.island.length,
+      period = length / Math.max(1, Math.round(length / 5))
+    const first = period * (Math.floor(r.arc / period) + 0.5) - r.arc
     for (let lane = 1; lane < lanes; lane++)
-      for (let s = 2.4; s < r.len - 1; s += 5) line(s, r.w * ((2 * lane) / lanes - 1), 0.13, 1.85)
-  } else {
-    for (let s = 2.2; s < r.len - 1; s += r.mainline ? 12 : r.ring ? 7 : 6) {
+      for (let s = first; s < r.len + 0.925; s += period)
+        line(s, r.w * ((2 * lane) / lanes - 1), 0.13, 1.85)
+  } else if (centre || lanes > 1) {
+    // Leave half a period at each end of a simple link. This works for
+    // reversed ways too and avoids a pair of near-touching centre dashes.
+    const period = r.mainline ? 12 : r.ring ? 7 : 6
+    const count = Math.round(r.len / period)
+    for (let dash = 0; dash < count; dash++) {
+      const s = ((dash + 0.5) * r.len) / count
       if (!r.motor && ((s < 5 && graph[r.from].length > 2) || (s > r.len - 5 && graph[r.to].length > 2)))
         continue
-      if (!r.oneway && r.lanes > 1 && r.w >= 3.15)
-        line(s, 0, 0.135, s < 22 || s > r.len - 22 ? 3.7 : 1.95)
-      if (wide && !taper(s))
+      if (centre)
+        line(s, 0, 0.135, Math.min((0.7 * r.len) / count, s < 22 || s > r.len - 22 ? 3.7 : 1.95))
+      if (!taper(s))
         for (let i = 1; i < lanes; i++)
           line(s, ((2 * i) / lanes - 1) * (r.motor ? r.w - 0.35 : r.w), 0.15, r.mainline ? 3 : 2.35)
     }
   }
-  if (r.motor || r.ring || r.kind === 'trunk')
-    for (let s = 0.9; s < r.len; s += 1.8)
+  if (edges)
+    for (let i = 0; i * 1.8 < r.len; i++) {
+      const s = (i + 0.5) * 1.8
       for (const k of [-1, 1]) {
         if (r.slip && (s < 18 || s > r.len - 18 || (taper(s) && k > 0))) continue
-        const l = k * (r.w - (r.motor ? 0.35 : 0.22))
         const diverge = r.mainline && k < 0 && (s < r.splitLength || s > r.len - r.mergeLength)
-        if (!diverge || Math.floor(s / 1.8) % 2 === 0)
-          line(s, l, r.motor ? 0.2 : 0.13, 1.85, white, 0, !diverge)
-        if (r.mainline && Math.floor(s / 1.8) % 6 === 0)
-          line(s, l + k * 0.21, 0.13, 0.23, diverge ? 0x50ec95 : k < 0 ? 0xff4b37 : 0xffc130)
+        if (!diverge || i % 2 === 0)
+          line(s, k * (r.w - (r.motor ? 0.35 : 0.22)), r.motor ? 0.2 : 0.13, 1.8, !diverge)
       }
+    }
+}
+
+const white = 0xfff9e5
+export function markings(r, { owns, add, frame, heads, scene, levelAt, signs }) {
+  function stripe(s, l, w, d, angle = 0, checkClearance = false) {
+    if (s < 0 || s > r.len) return
+    const [x, z, a] = along(r, s, l)
+    if (!owns(x, z) || (checkClearance && !clearPaint(r, s, x, z, a - angle, w, d))) return
+    add('box', x, 0.027, z, w, 0.012, d, white, -a + angle)
+  }
+  if (r.mainline) {
+    const path = paintPath(r)
+    for (let s = 0.9; s < r.len; s += 10.8)
+      for (const side of [-1, 1]) {
+        const { x, z, nx, nz } = path(s, side * (r.w - 0.14))
+        const a = Math.atan2(nz, nx)
+        if (!owns(x, z) || !clearPaint(r, s, x, z, a, 0.13, 0.23)) continue
+        const diverge = side < 0 && (s < r.splitLength || s > r.len - r.mergeLength)
+        add(
+          'box',
+          x,
+          0.027,
+          z,
+          0.13,
+          0.012,
+          0.23,
+          diverge ? 0x50ec95 : side < 0 ? 0xff4b37 : 0xffc130,
+          -a,
+        )
+      }
+  }
   for (const c of r.controls) {
     const { s, rev, kind } = c,
       dir = rev ? -1 : 1
@@ -168,13 +314,13 @@ export function markings(r, { owns, add, frame, heads, scene, levelAt, signs }) 
       for (let l = -r.w + 0.45; l < r.w; l += 1.06) stripe(c.at, l, 0.55, 3.5)
       for (const side of [-1, 1])
         for (let i = 0; i < 6; i++)
-          line(
+          stripe(
             c.at + side * (3 + i * 1.65),
             side * (r.w - 0.56),
             0.11,
             1.73,
-            white,
             (i % 2 ? 1 : -1) * 0.29,
+            true,
           )
       continue
     }
