@@ -189,6 +189,15 @@ export function clearMedian(x, z, road, lift) {
       v = z - e.z
     const d = u * e.dx + v * e.dz
     if (d < -7 || d > e.len + 7 || Math.abs(u * e.dz - v * e.dx) > e.r.w + 1) continue
+    // The next section of the same carriageway shares the median.
+    // Preserve the full exclusion distance at merges and diverges.
+    if (
+      e.r.mainline &&
+      (e.r.from === road.to || e.r.to === road.from) &&
+      graph[e.r.from === road.to ? road.to : road.from].length === 2 &&
+      Math.abs(u * e.dz - v * e.dx) > e.r.w + 0.18
+    )
+      continue
     if (Math.abs(liftAt(e.r, e.s + Math.max(0, Math.min(d, e.len))) - lift) < 3.8) return false
   }
   return true
@@ -421,6 +430,19 @@ export function makeYards(random = Math.random, layout) {
 }
 // Lift is relative to the same underlying terrain on both decks. Tracking
 // this separately from elevation prevents snapping to a road directly below.
+// Ease the short grade breaks in imported ramps once, in metres along
+// the road. Keep shared nodes exact and protect the clearance envelope.
+for (const r of roads) {
+  const h = r.profile
+  if (!h || h.length < 3) continue
+  const radius = Math.max(1, Math.round((7 * (h.length - 1)) / r.len))
+  r.profile = h.map((y, i) => {
+    const n = Math.min(radius, i, h.length - 1 - i)
+    let delta = 0
+    for (let k = 1; k <= n; k++) delta += (h[i - k] + h[i + k] - 2 * y) * (n + 1 - k)
+    return y + Math.max(-100, Math.min(100, delta / (n + 1) ** 2))
+  })
+}
 export function liftAt(r, s) {
   const h = r?.profile
   if (!h) return 0

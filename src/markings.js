@@ -1,3 +1,4 @@
+import { posts } from './roadside.js'
 import { laneCount } from './roundabouts.js'
 import * as T from 'three'
 import { along, graph, liftAt, roadEdgesAt } from './map.js'
@@ -153,10 +154,10 @@ export function markings(r, { owns, add, frame, heads, scene, levelAt, signs }) 
       dir = rev ? -1 : 1
     const w = r.oneway ? r.w * 2 : r.w,
       mid = r.oneway ? 0 : (-dir * w) / 2
-    const [x, z, a] = along(r, s, -dir * (r.w + 0.74)),
-      yaw = -a + (rev ? Math.PI : 0)
+    const post = posts.get(c)
+    const { x, z, yaw } = post ?? {}
     if (kind === 'speed') {
-      if (!owns(x, z)) continue
+      if (!post || !owns(x, z)) continue
       const { box } = frame(x, z, yaw)
       box(0, 1.23, 0, 0.083, 2.52, 0.083, 0x60666a, 'round')
       panel(scene, signs.get(r.limits[+rev]), x, levelAt(x, z) + 2.24, z, 0.8, 0.8, yaw)
@@ -177,17 +178,16 @@ export function markings(r, { owns, add, frame, heads, scene, levelAt, signs }) 
           )
       continue
     }
-    if ((kind === 'stop' || (kind === 'give_way' && (c.circle || c.mini))) && owns(x, z)) {
+    if ((kind === 'stop' || (kind === 'give_way' && (c.circle || c.mini))) && post && owns(x, z)) {
       const { box } = frame(x, z, yaw)
       box(0, 1.22, 0, 0.083, 2.46, 0.083, 0x666c6e, 'round')
       panel(scene, signs.get(kind), x, levelAt(x, z) + 2.31, z, 1.08, 1.08, yaw)
     }
     if (kind === 'signal' || kind === 'stop') {
       stripe(s, mid, w - 0.2, 0.32)
-      if (kind === 'signal' && owns(x, z)) {
+      if (kind === 'signal' && post && owns(x, z)) {
         const { box, pt } = frame(x, z, yaw)
         box(0, 1.93, 0, 0.118, 3.9, 0.118, 0x303639, 'round')
-        box(0, 3.23, -0.013, 0.57, 1.49, 0.15, 0x262b2f)
         box(0, 3.23, 0.1, 0.61, 1.52, 0.18, 0xe8e7dc)
         box(0, 3.23, -0.013, 0.57, 1.49, 0.15, 0x262b2f)
         box(0, 3.23, 0.155, 0.55, 1.45, 0.17, 0x12191c)

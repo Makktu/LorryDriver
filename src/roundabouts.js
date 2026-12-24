@@ -117,6 +117,14 @@ export function roundOffset(pass, r, s) {
   const lane = marked ?? (turn > 0 ? n - 1 : turn === 0 && n === 3 ? 1 : 0)
   const lateral = outer + (2 * r.w * lane) / n
   if (s < pass.entry) {
+    // Leave space for the front overhang and the smoothing samples
+    // either side of the axles. A driver queuing at the give-way line
+    // should already be parallel with the lane, even on a long flare.
+    if (pass.approach?.r === r && r.len >= 50) {
+      const end = pass.entry - pass.setback - 10
+      const run = Math.min(28, r.len - pass.setback - 10)
+      return outer + (lateral - outer) * ease(1 + (s - end) / run)
+    }
     const run = Math.min(35, r.len)
     return outer + (lateral - outer) * ease((s - pass.entry + run) / (run * (run < 28 ? 1 : 0.67)))
   }
@@ -126,9 +134,22 @@ export function roundOffset(pass, r, s) {
   return lateral + (outer - lateral) * ease((s - start) / (pass.exit - start))
 }
 
+// Time for the approaching nose to reach the merge, starting from
+// its current speed. A long vehicle needs longer to pull away.
+function mergeTime(c, pass, grip) {
+  const nose = Math.max(0, pass.entry - c.s - c.d)
+  const acceleration = (c.d > 3 ? 1.55 : 2.4) * grip
+  return (2 * nose) / (c.v + Math.sqrt(c.v * c.v + 2 * acceleration * nose) || 1)
+}
+function clearing(c, pass, b, distance, grip) {
+  // Only rely on a short projection of a moving tail. Leave room
+  // for braking and keep checking until our front crosses the line.
+  return b.v > 2 && distance + b.d + 3 < b.v * Math.min(1.35, mergeTime(c, pass, grip) - 0.55)
+}
+
 // Compare chainage at the actual merge. A car still on the next approach
 // or leaving by an earlier exit must not hold the entry indefinitely.
-export function circulatingConflict(c, pass, p) {
+export function circulatingConflict(c, pass, p, grip = 1) {
   const merge = pass.entry
   const point = c.lane.sample(merge)
   for (const b of c.near) {
@@ -138,7 +159,15 @@ export function circulatingConflict(c, pass, p) {
     const hit = b.lane.nodes.find(
       (n) => n.id === pass.first.from && n.circulating && n.t > b.s - b.d - 3 && n.t <= other.exit + 0.1,
     )
-    if (hit && hit.t - b.s < b.d + 6 + b.v * (c.d > 3 ? 3.7 : 3)) return true
+    if (!hit) continue
+    const distance = hit.t - b.s
+    // A departing tail can clear the merge while we roll up to it.
+    // A stopped vehicle occupying the merge still holds the line.
+    if (clearing(c, pass, b, distance, grip)) continue
+    const arrival = mergeTime(c, pass, grip)
+    // Include time to accelerate from rest and clear the conflict point.
+    const margin = (c.d > 3 ? 1.8 : 1.15) / Math.sqrt(grip)
+    if (distance < b.d + 2 + b.v * (Math.min(arrival, 4) + margin)) return true
   }
   // The player is free-steering. Check the incoming arc as well as the
   // immediate merge, including an articulated trailer still crossing it.
@@ -191,7 +220,7 @@ export function meterEntries(cars, grip) {
     const gap = pass.entry - c.s - c.d - pass.setback
     const at = pass.first.arc
     if (gap < -0.05) group.active.push({ at: at + c.s - pass.entry, c, pass })
-    else if (gap <= 18 && c.rules.stop > gap) group.waiting.push({ c, gap, at })
+    else if (gap <= 18 && c.rules.stop > gap) group.waiting.push({ c, gap, at, pass })
   }
   for (const [island, group] of islands) {
     const length = island.length
@@ -201,15 +230,50 @@ export function meterEntries(cars, grip) {
       for (const { at: pos, c: b, pass: other } of group.active) {
         if (b === c || (b.s < other.entry && other.first !== pass.first)) continue
         const ahead = (pos - at + 2 * length) % length
+        // Before the merge, the approach and ring are separate roads.
+        // A red queue on the ring behind the merge is not our leader.
+        if (
+          c.s < pass.entry &&
+          other.first !== pass.first &&
+          ahead < pass.entry - c.s &&
+          b.rules.stop + b.d < pass.entry - c.s - ahead
+        )
+          continue
         if (ahead > 30 || (ahead === 0 && c.id < b.id)) continue
         const gap = Math.max(0, ahead - c.d - b.d - 3)
         c.rules.cap = Math.min(c.rules.cap, Math.sqrt(b.v * b.v + 5 * grip * gap), b.v + gap * 0.5)
       }
     group.waiting.sort((a, b) => a.gap - b.gap || a.c.arrival - b.c.arrival || a.c.id - b.c.id)
-    for (const { c, gap, at } of group.waiting) {
-      const busy = group.active.some(({ at: pos }) => {
+    for (const { c, gap, at, pass } of group.waiting) {
+      const busy = group.active.some(({ at: pos, c: b, pass: other }) => {
         const ahead = (pos - at + 2 * length) % length
-        return ahead < 22 || length - ahead < 36
+        const behind = length - ahead
+        // Simultaneous entry claims are sorted by proximity to the line.
+        if (!b) return ahead < 17 || behind < 30
+        // The following-speed and swept-path checks handle our own queue.
+        if (other.first === pass.first && other.approach) {
+          // Two approach lanes can narrow to one. Give the front of a
+          // long vehicle room to finish turning before the lanes converge.
+          return b.s - other.entry + pass.setback < b.d + 1.4
+        }
+        const space = c.d + b.d + 3
+        // Until the other arm reaches the ring its approach distance
+        // is not circulating space. Protect the converging paths.
+        if (b.s < other.entry) {
+          const arc = (other.first.arc - at + length) % length
+          return arc < 16 || length - arc < 28
+        }
+        const distance = behind < ahead ? behind : -ahead
+        if (b.rules.stop > distance + b.d + 3 && clearing(c, pass, b, distance, grip)) return false
+        // Predict when the tail ahead will have moved clear.
+        if (ahead < space + 5 && ahead + b.v * 1.3 < space + 4) return true
+        if (behind > 48 || other.exit - b.s < behind - b.d - 5) return false
+        if (b.rules.stop + b.d < behind - 3) return false
+        const launch = (c.d > 3 || b.d > 3 ? 5 : 3.85) / Math.sqrt(grip)
+        // Allow slower traffic to accelerate, without assuming a
+        // stationary queue will immediately be travelling at ring speed.
+        const speed = Math.max(b.v, Math.min(5, b.v + 0.8 * grip * launch))
+        return behind < space + speed * launch
       })
       if (!busy) {
         group.active.push({ at })
@@ -276,6 +340,9 @@ export function meterMinis(cars, owners, clock, grip) {
       if (gap < -0.05) continue
       c.rules.cap = Math.min(c.rules.cap, Math.sqrt(4.5 ** 2 + 4 * grip * gap))
       if (o === winner) continue
+      // Let a queue follow through an uncontested mini. Retain the
+      // single winner when two or more arms are contesting the centre.
+      if (inside && front.length === 1 && inside.c.v > 1) continue
       c.rules.stop = Math.min(c.rules.stop, Math.max(0, gap - 0.8))
       c.rules.cap = Math.min(c.rules.cap, Math.sqrt(5 * grip * c.rules.stop))
     }

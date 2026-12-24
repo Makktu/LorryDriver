@@ -1,3 +1,4 @@
+import joints from './rail-joints.json' with { type: 'json' }
 import railDecks from './rail-decks.json' with { type: 'json' }
 import { crossings } from './railway.js'
 import { railLevel } from './rail-level.js'
@@ -174,7 +175,7 @@ export function railTexture() {
   return map
 }
 
-function* spans(tile, points, step) {
+export function* spans(tile, points, step) {
   for (let i = 1; i < points.length; i++) {
     const [x, z] = points[i - 1],
       dx = points[i][0] - x,
@@ -245,6 +246,16 @@ export function bridgeHeight(tile, raw, terrain) {
   }
 }
 
+// Integer centimetres identify the shared endpoint of two ballast strips.
+// The sparse offline corrections only affect awkward switches and sidings.
+export function jointKey(x, z) {
+  return Math.round(x * 100) * 10000000 + Math.round(z * 100)
+}
+export function trackHeight(x, z, terrain, lift) {
+  const mm = joints[jointKey(x, z)]
+  return mm === undefined ? terrain.height(x, z) + lift(x, z) : mm / 1000
+}
+
 export function* countryside(tile, raw, terrain, { frame, solid, inYard, built }) {
   const data = raw.get(tile.id).rural ?? []
   const rand = rng(1357 + tile.i * 137 + tile.j * 311)
@@ -264,14 +275,14 @@ export function* countryside(tile, raw, terrain, { frame, solid, inYard, built }
         if (++work % 20 === 0) yield
         const l = (Math.cos(a) * d) / 2,
           m = (-Math.sin(a) * d) / 2
-        const y1 = terrain.height(x - l, z - m) + lift(x - l, z - m)
-        const y2 = terrain.height(x + l, z + m) + lift(x + l, z + m)
+        const y1 = trackHeight(x - l, z - m, terrain, lift)
+        const y2 = trackHeight(x + l, z + m, terrain, lift)
         const height = (y1 + y2) / 2,
           angle = Math.atan2(y2 - y1, d),
           length = Math.hypot(y2 - y1, d) + 0.055
         const { box, pt } = frame(x, z, a, height)
         const road = nearby(x, z)
-        const over = lift(x, z),
+        const over = height - terrain.height(x, z),
           line = railLevel(x, z),
           deck = line && line.d < 6 ? line.bridge : over > 5.8,
           close = road.r && road.d < road.r.w + 4
@@ -417,7 +428,6 @@ export function* countryside(tile, raw, terrain, { frame, solid, inYard, built }
       }
     }
   }
-  return lift
 }
 
 // Small alpha-cutout sprays break up the silhouettes of the long hedges.

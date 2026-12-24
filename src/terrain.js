@@ -7,6 +7,11 @@ function cubic(a, b, c, d, t) {
 function row(data, i, t) {
   return cubic(data[i - 1], data[i], data[i + 1], data[i + 2], t)
 }
+// Uniform cubic B-spline. Filter the combined survey and road corrections,
+// so their separate grids cannot leave creases in the finished surface.
+function spline(a, b, c, d, t) {
+  return (a + 4 * b + c + t * (3 * (c - a) + t * (3 * (a - 2 * b + c) + t * (d - a + 3 * (b - c))))) / 6
+}
 export class Terrain {
   constructor(origin, pack) {
     if (pack.crs !== 'EPSG:27700' || pack.datum !== 'ODN')
@@ -17,10 +22,18 @@ export class Terrain {
     this.bounds = pack.lidarBounds
     this.tiles = new Map()
     this.pads = new Map()
+    // Fixed-size cache of 2 m control points. Streaming changes the available
+    // corrections, so never retain a sample across a tile change.
+    this.keys = new Float64Array(65536)
+    this.samples = new Float64Array(65536)
+    this.rawKeys = new Float64Array(65536)
+    this.rawSamples = new Float64Array(65536)
+    this.stale = true
     this.corrections = new Map()
     for (const tile of pack.tiles) this.register(tile)
   }
   register([e, n, base, encoded, step = this.step, border]) {
+    this.stale = true
     if (!this.tiles.has(e)) this.tiles.set(e, new Map())
     const tile = { base, encoded, step }
     if (border) tile.outer = { base: border[0], encoded: border[1], step: border[2] }
@@ -29,6 +42,7 @@ export class Terrain {
   release(e, n) {
     const column = this.tiles.get(e)
     if (!column) return
+    this.stale = true
     column.delete(n)
     if (!column.size) this.tiles.delete(e)
   }
@@ -101,6 +115,7 @@ export class Terrain {
           cells.set(id, k)
         }
     }
+    this.stale = true
     this.corrections.clear()
     for (const [id, k] of cells) {
       const i = Math.round(id / 100000),
@@ -144,18 +159,68 @@ export class Terrain {
       this.corrections.set(id, k.y - k.raw)
     }
   }
+  rawControl(i, j) {
+    const key = i * 100000 + j
+    const slot = (i * 257 + j) & 65535
+    if (this.rawKeys[slot] !== key) {
+      const x = i * 2,
+        z = j * 2
+      const e = Math.floor((this.origin[0] + x) / this.size) * this.size
+      const n = Math.floor((this.origin[1] - z) / this.size) * this.size
+      if (!this.tiles.get(e)?.has(n)) return NaN
+      this.rawSamples[slot] = this.survey(x, z) + (this.corrections.get(key) ?? 0)
+      this.rawKeys[slot] = key
+    }
+    return this.rawSamples[slot]
+  }
+  control(i, j) {
+    const key = i * 100000 + j
+    const slot = (i * 257 + j) & 65535
+    if (this.keys[slot] !== key) {
+      const y = this.rawControl(i, j)
+      // Round local ridges, limiting movement next to steep cuttings.
+      const axial =
+        this.rawControl(i - 1, j) +
+        this.rawControl(i + 1, j) +
+        this.rawControl(i, j - 1) +
+        this.rawControl(i, j + 1)
+      const diagonal =
+        this.rawControl(i - 1, j - 1) +
+        this.rawControl(i + 1, j - 1) +
+        this.rawControl(i - 1, j + 1) +
+        this.rawControl(i + 1, j + 1)
+      const delta = (2 * axial + diagonal - 12 * y) / 16
+      this.samples[slot] = y + Math.max(-0.055, Math.min(0.055, delta))
+      this.keys[slot] = key
+    }
+    return this.samples[slot]
+  }
+  strip(i, j, u) {
+    return spline(
+      this.control(i - 1, j),
+      this.control(i, j),
+      this.control(i + 1, j),
+      this.control(i + 2, j),
+      u,
+    )
+  }
   roadHeight(x, z) {
+    if (this.stale) {
+      this.keys.fill(NaN)
+      this.rawKeys.fill(NaN)
+      this.stale = false
+    }
     const i = Math.floor(x / 2),
       j = Math.floor(z / 2),
-      u = x / 2 - i,
-      v = z / 2 - j
-    const k = i * 100000 + j,
-      d = this.corrections
-    return (
-      this.survey(x, z) +
-      (1 - u) * ((d.get(k) ?? 0) * (1 - v) + (d.get(k + 1) ?? 0) * v) +
-      u * ((d.get(k + 100000) ?? 0) * (1 - v) + (d.get(k + 100001) ?? 0) * v)
+      u = x / 2 - i
+    const y = spline(
+      this.strip(i, j - 1, u),
+      this.strip(i, j, u),
+      this.strip(i, j + 1, u),
+      this.strip(i, j + 2, u),
+      z / 2 - j,
     )
+    return Number.isFinite(y) ? y : this.survey(x, z)
   }
   // Level only the fictional loading pads. Limit the rise from the gate
   // and blend back into the surrounding ground beyond the fence.
@@ -189,9 +254,9 @@ export class Terrain {
       }
       const level = padInfo.level
       let pad = level
-      if (v < 17) {
+      if (v < 18) {
         const edge = this.roadHeight(...y.pt(u, 5))
-        const s = (v - 5) / 12
+        const s = (v - 5) / 13
         pad = edge + (level - edge) * s * s * (3 - 2 * s)
       }
       return raw + (pad - raw) * t * t * (3 - 2 * t)

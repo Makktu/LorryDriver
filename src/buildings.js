@@ -1,4 +1,7 @@
+import { jamesPlot, jamesBuilding, fascias } from './st-james.js'
+import { remembrance, frontage, precinct, terrace, lettering } from './remembrance.js'
 import { inscription } from './heritage.js'
+import { HAGARD, hagard } from './hagard.js'
 import { landmark, decorate, facade } from './landmarks.js'
 import * as T from 'three'
 import { structures, localGreen, nearby } from './map.js'
@@ -106,6 +109,7 @@ export function* town(
   const clays = [0xb86548, 0xc17453, 0xb45f49, 0xd08c6d, 0xd5a47f, 0xefdebc]
   const slates = [0x514951, 0x665149, 0x765247, 0x4e5259]
   const doors = [0x324857, 0x853935, 0x2b5c52, 0xf9f5ed, 0x272a38]
+  let signs, jamesSigns
   let count = 0
   for (const [id, type, levels, name, ring] of buildings) {
     if (++count % 16 === 0) yield
@@ -125,8 +129,6 @@ export function* town(
       ['house', 'residential', 'apartments', 'terrace', 'retail', 'yes'].includes(type) &&
       id % 5 !== 0
     const shop = type === 'retail' || type === 'commercial'
-    const wall = batch(x, z, regency || id === 231939580 || id === 518811133 ? stucco : brick),
-      roof = batch(x, z, tile)
     const loop = ring.map((p) => new T.Vector2(...p))
     if (!T.ShapeUtils.isClockWise(loop)) loop.reverse()
     const pts = loop.map((v) => v.toArray())
@@ -142,9 +144,27 @@ export function* town(
       const score = (street.p[0] - cx) * Math.sin(a) + (street.p[1] - cz) * Math.cos(a)
       return { p, q, a, w, cx, cz, party, score: score - Math.max(0, 4 - w) * 10 - (party ? 100 : 0) }
     })
-    const front = faces.reduce((a, b) => (b.score > a.score ? b : a))
-    const nx = Math.sin(front.a),
-      nz = Math.cos(front.a)
+    if (id === HAGARD) {
+      hagard(faces, loop, terrain, foundation, frame, { batch, triangle, roof: batch(x, z, tile) })
+      continue
+    }
+    const kind = remembrance(id, x, z)
+    const james = !kind && jamesPlot(id, type, levels, x, z, faces)
+    const wall = batch(
+        x,
+        z,
+        james?.render || regency || id === 231939580 || id === 518811133 ? stucco : brick,
+      ),
+      roof = batch(x, z, tile)
+    const shops = kind === 'parade' || kind === 'heron'
+    const front = james
+      ? james.front
+      : kind
+        ? frontage(kind, faces, x, z)
+        : faces.reduce((a, b) => (b.score > a.score ? b : a))
+    const ridge = james?.kind === 'market' ? front.a + Math.PI / 2 : front.a
+    const nx = Math.sin(ridge),
+      nz = Math.cos(ridge)
     const distances = pts.map(([u, v]) => u * nx + v * nz)
     const mid = (Math.min(...distances) + Math.max(...distances)) / 2
     const span = Math.max(...distances) - mid
@@ -191,36 +211,80 @@ export function* town(
           solid(cx, cz, width, 0.22, rot)
         }
     }
-    const feature = landmark(id, type)
+    const feature = kind || james ? null : landmark(id, type)
     const open = id === -11528001 || id === -1832945
-    const h =
-      feature?.[0] ??
-      Math.max(
-        raised ? (type === 'roof' ? base + 0.35 : base + 3.1) : 0.28,
-        barn ? 5.1 : garage ? 2.55 : home ? floors * 2.8 + 0.14 : Math.max(4.4, floors * 3.35),
-      )
-    const pitch =
-      barn && !raised && span > 0
-        ? Math.min(0.32, 3.8 / span)
-        : !feature && !raised && home && span < 8
-          ? Math.min(0.48, 2.5 / span)
-          : 0
+    const h = james
+      ? james.h
+      : kind === 'hall'
+        ? 3.18
+        : shops
+          ? 4.48
+          : kind === 'service'
+            ? 2.78
+            : kind
+              ? 5.62
+              : (feature?.[0] ??
+                Math.max(
+                  raised ? (type === 'roof' ? base + 0.35 : base + 3.1) : 0.28,
+                  barn ? 5.1 : garage ? 2.55 : home ? floors * 2.8 + 0.14 : Math.max(4.4, floors * 3.35),
+                ))
+    const pitch = james
+      ? Math.min(james.pitch, 3.25 / span)
+      : kind
+        ? kind === 'hall'
+          ? 0.265
+          : kind === 'house' || kind === 'cottages'
+            ? Math.min(0.53, 2.35 / span)
+            : 0
+        : barn && !raised && span > 0
+          ? Math.min(0.32, 3.8 / span)
+          : !feature && !raised && home && span < 8
+            ? Math.min(0.48, 2.5 / span)
+            : 0
     const top = (p) => h + pitch * (span - Math.abs(depth(p)))
-    const colour =
-        feature?.[1] ??
-        (barn
-          ? pick([0xbe7553, 0x859284, 0x938270, 0xad6749])
-          : garage
-            ? 0xb19078
-            : regency
-              ? pick([0xfff7e4, 0xffefda, 0xf6e7d4, 0xede9df])
-              : pick(clays)),
-      cap = barn ? pick([0x485a4a, 0x8a5a4a, 0x777f84]) : garage ? 0x54585b : pick(slates)
+    const colour = james?.colour
+        ? james.colour
+        : kind === 'cottages'
+          ? 0xb36047
+          : kind === 'hall'
+            ? 0xb17758
+            : shops
+              ? 0xe18862
+              : kind
+                ? pick([0xd8885e, 0xc77f56, 0xce8964, 0xd39971])
+                : (feature?.[1] ??
+                  (barn
+                    ? pick([0xbe7553, 0x859284, 0x938270, 0xad6749])
+                    : garage
+                      ? 0xb19078
+                      : regency
+                        ? pick([0xfff7e4, 0xffefda, 0xf6e7d4, 0xede9df])
+                        : pick(clays))),
+      cap = james
+        ? 0x605652
+        : kind
+          ? 0x645955
+          : barn
+            ? pick([0x485a4a, 0x8a5a4a, 0x777f84])
+            : garage
+              ? 0x54585b
+              : pick(slates)
     if (feature) {
       decorate(frame, id, x, z, front, datum, h, colour)
       inscription(frame, id, datum, (text, u, y, v, w, a) =>
         panel(scene, signTex(text, '#23373e', '#ffeac1', 896), u, y, v, w, Math.min(0.84, w * 0.16), a),
       )
+    }
+    if (james) {
+      if (!['home', 'old', 'flats', 'bungalow'].includes(james.kind))
+        jamesSigns ??= lettering(batch, triangle, x, z, fascias)
+      jamesBuilding({ id, ...james, faces, frame, terrain, datum, rand, inYard, sign: jamesSigns })
+    }
+    if (kind) {
+      if (shops || kind === 'clinic' || kind === 'hall') signs ??= lettering(batch, triangle, x, z)
+      const site = { id, kind, front, faces, frame, terrain, datum, h, rand, inYard, sign: signs }
+      if (shops) precinct(site)
+      else terrace(site)
     }
     const triangles = open ? [] : T.ShapeUtils.triangulateShape(loop, [])
     const roofPoint = (p) => [p[0], datum + top(p), p[1], (p[0] * nz - p[1] * nx) / 5, depth(p) / 3]
@@ -275,7 +339,14 @@ export function* town(
       function vertex(t, up) {
         const v = p.map((x, i) => x + t * (q[i] - x)),
           y = up ? datum + top(v) : raised ? datum + base : foundation
-        return [v[0], y, v[1], (t * w) / 6, y / 2.8, up ? 1 : 0.59]
+        return [
+          v[0],
+          y,
+          v[1],
+          (t * w) / (kind || james ? 3.6 : 6),
+          y / (kind || james ? 1.2 : 2.8),
+          up ? 1 : 0.59,
+        ]
       }
       for (let j = 1; j < breaks.length; j++) {
         const l = breaks[j - 1],
@@ -290,7 +361,7 @@ export function* town(
           for (let y = base + 1.5; y < h - 0.7; y += 3.2)
             box(w * ((j + 0.5) / n - 0.5), y, 0.13, 2, 1.4, 0.12, 0x708997, 'glass')
       }
-      if (feature || f.party || w < 2.4 || raised) continue
+      if (james || kind || feature || f.party || w < 2.4 || raised) continue
       const { box, pt } = frame(cx, cz, a, datum)
       if (barn) {
         box(0, h - 0.16, 0.08, w, 0.32, 0.33, 0x39453c)

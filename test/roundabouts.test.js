@@ -1,3 +1,4 @@
+import { stressRoundabouts } from '../scripts/roundabouts.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { roads, graph, along } from '../src/map.js'
@@ -134,4 +135,29 @@ test('A repeating local route sees a mini just beyond the lap boundary', () => {
   meterMinis([north, west], new Map(), 10, 1)
   assert(north.rules.stop < 1)
   assert.equal(west.rules.stop, Infinity)
+})
+
+test('Long approaches complete the lane change before reaching the queue', () => {
+  const r = roads[47391]
+  const lane = journey(r, r.len - 72, false, () => 0.7)
+  lane.sample(28)
+  const pass = lane.roundAt(0, 90)
+  assert.equal(pass.turn, 1)
+  const line = pass.entry - pass.setback
+  const right = roundOffset(pass, r, line)
+  assert(right > 0)
+  assert.equal(roundOffset(pass, r, line - 9), right)
+  assert(roundOffset(pass, r, line - 26) < right)
+})
+test('Griff, Coventry Road and adjacent roundabout queues clear without touching', () => {
+  for (const [seed, ids] of [
+    [675, [14356, 47384, 924, 13973]],
+    [1983, [3296, 5493]],
+    [2026, [14356, 696, 10681]],
+  ]) {
+    const result = stressRoundabouts(ids, seed)
+    assert.equal(result.roundabouts, ids.length)
+    assert.equal(result.crashes, 0)
+    assert.equal(result.failed, 0)
+  }
 })

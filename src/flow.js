@@ -92,8 +92,10 @@ function forkOffset(r, s) {
   return -Math.min(1.65, r.w - 1) * (1 - Math.max(0, distance) / 18)
 }
 
+// Carry the same nearside line used at minis through narrow links.
+// Cutting back towards the centre costs opposing buses 17 cm between them.
 export function leftTrack(r, rev) {
-  return (rev ? 1 : -1) * (r.w < 3 ? r.w * 0.56 : r.w * 0.51)
+  return (rev ? 1 : -1) * (r.w < 3 ? r.w * 0.59 : r.w * 0.51)
 }
 
 // Each route grows through legal outgoing edges and discards old segments.
@@ -157,7 +159,7 @@ export function journey(road, start, reverse, random) {
       const mini = last.r.minis?.has(id)
       nodes.push({
         mini,
-        arm: mini ? last.r : undefined,
+        arm: last.r,
         entering: !last.r.circle && best.r.circle,
         circulating: !!last.r.circle,
         id,
@@ -253,7 +255,17 @@ export function journey(road, start, reverse, random) {
     const part = partAt(i)
     const { r, rev } = part
     const s = rev ? r.len - (i - part.s) : i - part.s
-    const pass = passes.length && roundAt(i, 35)
+    // Plan the lane before caching the first sample of a long approach.
+    const flare =
+      r.oneway &&
+      !r.circle &&
+      !r.motor &&
+      r.lanes > 1 &&
+      r.len >= 50 &&
+      part.s + r.len - i <= 64 &&
+      graph[r.to].some(([, o]) => o.circle)
+    if (flare) extend(i + 65)
+    const pass = passes.length && roundAt(i, flare ? 64 : 35)
     // Short paired one-way arms share a node at the splitter tip.
     // Keep left there, including when a bus straddles both links.
     const mini = nodes.some((n) => n.mini && Math.abs(n.t - i) < 32)

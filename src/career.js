@@ -6,6 +6,7 @@ export const offences = {
   collision: ['Traffic collision', 275],
   wrongWay: ['Wrong way', 225],
   crossing: ['Closed crossing', 250],
+  breakdown: ['Unroadworthy lorry', 1500],
   condition: ['Unsafe vehicle condition', 300],
 }
 // Rates are fictional game-day rates in basis points, with fixed daily
@@ -21,7 +22,7 @@ export const statementRows = [
   ['income', 'Delivery earnings', 1],
   ['fuel', 'Diesel & callouts', -1],
   ['vehicles', 'Vehicle purchases & trade-ins', -1],
-  ['maintenance', 'Repairs, servicing & towing', -1],
+  ['maintenance', 'Repairs & servicing', -1],
   ['penalties', 'Contract penalties', -1],
   ['fines', 'Police fines', -1],
   ['recovery', 'Road recovery', -1],
@@ -208,12 +209,16 @@ function canWitness(car, p, world, cars, weather) {
 export function witness(p, world, cars, weather) {
   return cars.find((car) => canWitness(car, p, world, cars, weather))
 }
-function issue(kind, car, job, ai) {
+export function recordFine(kind, job) {
   const c = job.career
   const amount = fineAmount(kind, job.earnings)
   post(job, 'fines', -amount)
   c.tickets++
   c.last = { kind, amount, day: c.day }
+  return amount
+}
+function issue(kind, car, job, ai) {
+  const amount = recordFine(kind, job)
   car.flashUntil = (ai.time?.() ?? 0) + 4
   job.report('ticket', offences[kind][0] + ' • −' + money(amount))
 }

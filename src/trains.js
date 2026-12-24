@@ -1,3 +1,4 @@
+import { railHeight } from './rail-level.js'
 import * as T from 'three'
 import { crossings, lines, sampleRail, service } from './railway.js'
 import { cube } from './art.js'
@@ -51,10 +52,6 @@ export function trains(scene, world, sound) {
       mesh.setColorAt(mesh.count++, color.set(col))
     }
   }
-  function height(pt) {
-    const [x, z] = pt
-    return world.terrain.height(x, z) + (world.active.get(home(x, z))?.railLift?.(x, z) ?? 0) + 0.17
-  }
   function coach(line, s, length, index, freight, p) {
     const a = sampleRail(line, s - length * 0.36),
       b = sampleRail(line, s + length * 0.36)
@@ -62,8 +59,8 @@ export function trains(scene, world, sound) {
       z = (a[1] + b[1]) / 2
     const dist = Math.hypot(x - p.x, z - p.z)
     if (dist > 370 || !world.active.has(home(x, z))) return Infinity
-    const ya = height(a),
-      yb = height(b)
+    const ya = railHeight(line, s - length * 0.36) + 0.17,
+      yb = railHeight(line, s + length * 0.36) + 0.17
     const box = local(
       x,
       (ya + yb) / 2,

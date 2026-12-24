@@ -1,14 +1,29 @@
-import { aligned } from './artic.js'
-import { post } from './career.js'
+import { post, recordFine } from './career.js'
 import { route, wrap } from './map.js'
 
 export const enforcementDamage = 40
-export const breakdownDamage = 80
+export const breakdownDamage = 50
+// Reserve the persistent warning for when even a town-speed crash can end the job.
+export const atRisk = (p) => (p.vehicleDamage ?? 0) >= breakdownDamage - 12
+
+export function impactDamage(closingMph) {
+  if (closingMph < 1) return 0
+  const loss = Math.round(closingMph * (0.15 + 0.0145 * closingMph))
+  return Math.min(breakdownDamage - 1, Math.max(1, loss))
+}
+
+// Restraints absorb minor contacts. Use only the inward component of
+// relative velocity, never the paint-scrape allowance in impactDamage.
+export function cargoImpactDamage(normalMph) {
+  if (normalMph <= 12) return 0
+  return Math.min(25, Math.max(1, Math.round(0.011 * (normalMph - 12) ** 2)))
+}
+
 export const serviceInterval = 150
 export const condition = (p) => 100 - (p.vehicleDamage ?? 0)
 export const unroadworthy = (p) => (p.vehicleDamage ?? 0) >= breakdownDamage
 export const conditionColour = (p) =>
-  unroadworthy(p) || (p.vehicleDamage ?? 0) >= enforcementDamage
+  atRisk(p)
     ? '#ff7770'
     : (p.vehicleDamage ?? 0) >= 15 || (p.serviceKm ?? 0) >= serviceInterval
       ? '#ffcf58'
@@ -114,7 +129,7 @@ export function maintain(p, job, kind, yards) {
   const quote = maintenanceQuote(p, job)
   if (!['repair', 'service', 'both'].includes(kind)) return false
   if (kind === 'repair' && !quote.repair) return false
-  if (kind === 'service' && !(p.serviceKm > 0)) return false
+  if (kind === 'service' && (unroadworthy(p) || !(p.serviceKm > 0))) return false
   post(job, 'maintenance', -quote[kind])
   if (kind !== 'service') p.vehicleDamage = 0
   if (kind !== 'repair') p.serviceKm = 0
@@ -123,12 +138,30 @@ export function maintain(p, job, kind, yards) {
   return true
 }
 
-export const towPrice = (distance) => 180 + Math.ceil(distance / 1000) * 25
-export function towToGarage(p, job, destination) {
-  if (!unroadworthy(p) || job.failed || job.wait || p.filling || Math.abs(p.v) > 0.05) return false
-  const { garage, distance } = destination
+export const towPrice = (distance) => 850 + Math.ceil(distance / 1000) * 75
+
+// Settle once, before the recovery animation. The freight and trailer return
+// to dispatch. No delivery income was credited, so don't debit the lost quote.
+export function breakdown(p, job) {
+  if (!unroadworthy(p) || job.failed) return null
+  const { garage, distance } = nearestGarage(p, job.yards)
+  const lostPay = job.free ? 0 : job.pay
+  p.trailer = null
+  p.park = true
+  p.filling = false
+  p.v = p.cruise = p.acc = 0
+  job.wait = 0
+  job.loaded = false
+  job.leave(p)
+  const fine = recordFine('breakdown', job)
+  const tow = towPrice(distance)
+  post(job, 'recovery', -tow)
+  job.career.recoveries++
+  return { garage, distance, fine, tow, lostPay }
+}
+
+export function towToGarage(p, garage) {
   const [x, z] = garage.bay
-  const coupled = p.trailer?.coupled
   Object.assign(p, {
     x,
     z,
@@ -146,7 +179,4 @@ export function towToGarage(p, job, destination) {
     lastLight: null,
     motorWarning: null,
   })
-  if (coupled) p.trailer = aligned(p)
-  post(job, 'maintenance', -towPrice(distance))
-  return true
 }

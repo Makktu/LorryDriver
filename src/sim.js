@@ -1,3 +1,4 @@
+import { kerbStep } from './kerbs.js'
 import { journeyEstimate, collectionTime } from './journey.js'
 import { TOWN_RATE } from './climate.js'
 import { expressUntil, premium, allowance, startBooking } from './express.js'
@@ -6,6 +7,9 @@ import { spec } from './fleet.js'
 import { newCareer, post, cite, monitor, monitorCondition } from './career.js'
 import {
   damageTruck,
+  atRisk,
+  impactDamage,
+  cargoImpactDamage,
   enforcementDamage,
   unroadworthy,
   performance as vehiclePerformance,
@@ -15,7 +19,7 @@ import { fuelStep } from './fuel.js'
 import { restriction } from './control.js'
 import { laneOffset } from './motorways.js'
 import { mph, truckLimit, signalState } from './rules.js'
-import { overlaps } from './traffic.js'
+import { overlaps, shunt } from './traffic.js'
 import { spawn, width, height, along, liftAt, matchRoad, nearest, distance, wrap, route } from './map.js'
 const clamp = (v, l, h) => Math.max(l, Math.min(h, v))
 const toward = (v, t, d) => v + clamp(t - v, -d, d)
@@ -413,7 +417,7 @@ export function resetTruck(p, traffic, world) {
   }
   return false
 }
-export function collide(p, b) {
+export function collide(p, b, normal) {
   if (b.pier && p.lift > 0.5) return false
   if (Math.abs((p.lift ?? 0) - (b.lift ?? 0)) > 3.8) return false
   const dx = p.x - b.x,
@@ -429,10 +433,151 @@ export function collide(p, b) {
       z = dz - arm * c
     const u = Math.max(0, Math.abs(x * b.c - z * b.s) - b.w),
       v = Math.max(0, Math.abs(x * b.s + z * b.c) - b.d)
-    if (u * u + v * v < 1.27) return true
+    if (u * u + v * v < 1.27) {
+      if (normal && (u || v)) {
+        // Vector from the rounded body sample to the nearest point on the solid.
+        const a = -Math.sign(x * b.c - z * b.s) * u,
+          bAxis = -Math.sign(x * b.s + z * b.c) * v
+        const length = Math.hypot(u, v)
+        normal.x = (a * b.c + bAxis * b.s) / length
+        normal.z = (bAxis * b.c - a * b.s) / length
+      }
+      return true
+    }
   }
   return false
 }
+function hitSolid(world, body) {
+  return (world.obstaclesAt?.(body.x, body.z) ?? world.solids).find((b) => collide(body, b))
+}
+
+// Only run on contact. The shallowest overlap of the two oriented boxes
+// approximates the struck face. World solids store sine/cosine instead of yaw.
+function impactContact(body, velocity, other) {
+  const angle = other.a ?? Math.atan2(other.s, other.c)
+  const dx = other.x - body.x,
+    dz = other.z - body.z
+  const forward = other.shunt?.v ?? other.v ?? 0
+  const side = other.shunt?.side ?? 0
+  const vx = velocity * Math.sin(body.a) - forward * Math.sin(angle) - side * Math.cos(angle)
+  const vz = -velocity * Math.cos(body.a) + forward * Math.cos(angle) - side * Math.sin(angle)
+  let depth = Infinity,
+    nx = 0,
+    nz = 0
+  for (const axis of [body.a, body.a + Math.PI / 2, angle, angle + Math.PI / 2]) {
+    const x = Math.sin(axis),
+      z = -Math.cos(axis)
+    const offset = dx * x + dz * z
+    const extent = (box, yaw) =>
+      (box.d ?? 4.1) * Math.abs(Math.cos(yaw - axis)) + (box.w ?? 1.29) * Math.abs(Math.sin(yaw - axis))
+    const overlap = extent(body, body.a) + extent(other, angle) - Math.abs(offset)
+    if (overlap < depth) {
+      depth = overlap
+      nx = Math.sign(offset) * x
+      nz = Math.sign(offset) * z
+    }
+  }
+  if (other.c != null) {
+    const normal = {}
+    collide(body, other, normal)
+    if (normal.x != null) {
+      nx = normal.x
+      nz = normal.z
+    }
+  }
+  // Sliding along a flank still scrapes paint, even with little inward motion.
+  const closing = Math.max(0, vx * nx + vz * nz)
+  return { nx, nz, depth, closing, speed: Math.max(closing, 0.15 * Math.hypot(vx, vz)) }
+}
+
+// Both the original step and any deflection must clear the same hazards.
+function collisionAt(p, t, old, job, world, ai) {
+  const next = matchRoad(p.x, p.z, p.a, p.lift ?? 0)
+  const jackknife = t && Math.abs(wrap(t.a - p.a)) > 1.35
+  const strikes = (b) => overlaps(p, b) || (t && overlaps(t, b))
+  let parkedHit = false
+  if (p.trailer && !t && overlaps(p, p.trailer)) {
+    const { gap, side, bend } = clearance(p, p.trailer)
+    // The low chassis may slide beneath the nose, but the cab cannot.
+    parkedHit = gap < -0.55 || Math.abs(side) > 0.65 || Math.abs(bend) > 0.36
+  }
+  const gate =
+    gateBlocks(p.x, p.z, old[0], old[1]) || (t && gateBlocks(t.x, t.z, p.trailer.x, p.trailer.z))
+  if (gate || jackknife) return { gate, jackknife }
+  if (parkedHit) return { other: p.trailer }
+  const trailerSolid = t && hitSolid(world, t)
+  if (trailerSolid) return { other: trailerSolid, trailer: true }
+  if (
+    p.x < 0 ||
+    p.x > width ||
+    p.z < 0 ||
+    p.z > height ||
+    (t && !t.lift && world.submerged?.(t.x, t.z) && matchRoad(t.x, t.z, t.a, t.lift).outside) ||
+    ((p.lift ?? 0) > 0.35 && (next.outside || next.d > next.r.w + 0.58)) ||
+    (next.d > next.r.w + 2.6 &&
+      !job.yards.some((y) => y.inside(p.x, p.z, 4)) &&
+      world.submerged?.(p.x, p.z))
+  )
+    return {}
+  const solid = hitSolid(world, p)
+  if (solid) return { other: solid }
+  const vehicle = ai.cars.find(strikes)
+  if (vehicle) return { vehicle, other: vehicle, trailer: !overlaps(p, vehicle) }
+  if (ai.people?.some(strikes)) return { pedestrian: true }
+  return null
+}
+
+// A sustained scrape has one initial impulse, then sliding friction. Keep this
+// short-lived state outside saves and forget it once contact is broken.
+const contacts = new WeakMap()
+
+function deflect(p, old, contact, repeat, dt, job, world, ai) {
+  const { nx, nz, closing } = contact
+  const direction = Math.sign(p.v)
+  const fx = direction * Math.sin(old[2]),
+    fz = -direction * Math.cos(old[2])
+  const inward = Math.max(0, fx * nx + fz * nz)
+  // Project the relative normal impulse back onto the driven axis. A
+  // square-on shunt into moving traffic can retain the lead vehicle's speed.
+  const friction = repeat ? dt * (0.35 + inward * 4) : closing * 0.16 * (1 - inward)
+  const remaining = Math.abs(p.v) - (repeat && inward < 0.999 ? 0 : closing * inward) - friction
+  if (remaining < 0.05) return 0
+  const tx = fx - nx * inward,
+    tz = fz - nz * inward
+  const tangent = Math.hypot(tx, tz)
+  // Wait for the moving vehicle to advance before following it.
+  if (tangent < 0.001) return direction * remaining
+  const distance = Math.min(remaining, Math.abs(p.v) * tangent) * dt
+  p.x += (tx * distance) / tangent
+  p.z += (tz * distance) / tangent
+  // Tyres and body scrub gradually bring the nose parallel with the surface.
+  const parallel = Math.atan2(direction * tx, -direction * tz)
+  const turn = clamp(wrap(parallel - p.a), -distance * 0.12, distance * 0.12)
+  for (const yaw of [turn, 0]) {
+    p.a = wrap(old[2] + yaw)
+    const t = p.trailer?.coupled ? follow(p, p.trailer, dt) : null
+    if (!collisionAt(p, t, old, job, world, ai)) {
+      if (t) p.trailer = t
+      return direction * remaining
+    }
+    if (!yaw) break
+  }
+  // When backing up, free articulation can swing the tail deeper into the
+  // wall. Allow lateral tyre slip with the hitch angle held for this step.
+  if (p.trailer?.coupled) {
+    p.a = old[2]
+    const t = aligned(p, p.trailer.a)
+    t.lift = p.trailer.lift
+    t.v = ((t.x - p.trailer.x) * Math.sin(t.a) - (t.z - p.trailer.z) * Math.cos(t.a)) / dt
+    if (!collisionAt(p, t, old, job, world, ai)) {
+      p.trailer = t
+      return direction * remaining
+    }
+  }
+  ;[p.x, p.z, p.a] = old
+  return 0
+}
+
 // Blend the existing dry response with the forces available on saturated tarmac.
 // Curvature is in 1/m. All three acceleration limits are in m/s².
 // Road wheel angle in radians: full lock eases off with speed.
@@ -623,6 +768,7 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   if (off && Math.abs(p.v) > 4) p.v = toward(p.v, 0, dt * 5)
   if (p.v === 0 && was !== 0 && p.brake) report('air')
   p.acc = (p.v - was) / dt
+  const oldTrailer = towing ? p.trailer : null
   const old = [p.x, p.z, p.a],
     run = p.v * Math.cos(pitch) * dt,
     da = run * tyres.curve
@@ -631,64 +777,69 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
   p.x += Math.sin(p.a) * run + pivot * (Math.sin(p.a + da) - Math.sin(p.a))
   p.z -= Math.cos(p.a) * run + pivot * (Math.cos(p.a + da) - Math.cos(p.a))
   p.a = wrap(p.a + da)
+  const last = contacts.get(p)
+  // The cab can run parallel a few centimetres clear between touches.
+  // Re-arm damage only once the struck body has actually separated.
+  if (last) {
+    const body = last.trailer ? p.trailer : p
+    // A struck car can rebound briefly, then brake back against the bumper.
+    const separation = last.other.shunt ? 2 : 0.12
+    if (!body || impactContact(body, 0, last.other).depth < -separation) contacts.delete(p)
+  }
+  let runDistance = Math.abs(p.v) * dt
   if (Math.abs(p.v) > 0.001) {
-    const next = matchRoad(p.x, p.z, p.a, p.lift ?? 0)
     const t = towing ? follow(p, p.trailer, dt) : null
-    const jackknife = t && Math.abs(wrap(t.a - p.a)) > 1.35
-    const strikes = (b) => overlaps(p, b) || (t && overlaps(t, b))
-    let parkedHit = false
-    if (p.trailer && !towing && overlaps(p, p.trailer)) {
-      const { gap, side, bend } = clearance(p, p.trailer)
-      // The low chassis may slide beneath the nose, but the cab cannot.
-      parkedHit = gap < -0.55 || Math.abs(side) > 0.65 || Math.abs(bend) > 0.36
-    }
-    const gate =
-      gateBlocks(p.x, p.z, old[0], old[1]) || (t && gateBlocks(t.x, t.z, p.trailer.x, p.trailer.z))
-    const obstruction =
-      gate ||
-      jackknife ||
-      parkedHit ||
-      (t &&
-        ((world.obstaclesAt?.(t.x, t.z) ?? world.solids).some((b) => collide(t, b)) ||
-          (!t.lift && world.submerged?.(t.x, t.z) && matchRoad(t.x, t.z, t.a, t.lift).outside))) ||
-      ((p.lift ?? 0) > 0.35 && (next.outside || next.d > next.r.w + 0.58)) ||
-      (next.d > next.r.w + 2.6 &&
-        !job.yards.some((y) => y.inside(p.x, p.z, 4)) &&
-        world.submerged?.(p.x, p.z)) ||
-      (world.obstaclesAt?.(p.x, p.z) ?? world.solids).some((b) => collide(p, b))
-    const hit = obstruction || ai.cars.some(strikes)
-    if (!hit && ai.people?.some(strikes)) {
+    const hit = collisionAt(p, t, old, job, world, ai)
+    if (hit?.pedestrian) {
       if (t) p.trailer = t
       job.fail(p)
       return
     }
-    if (hit || p.x < 0 || p.x > width || p.z < 0 || p.z > height) {
+    if (hit) {
+      const { other, trailer, gate, vehicle, jackknife } = hit
+      const contact = other && impactContact(trailer ? t : p, trailer ? t.v : was, other)
+      const previous = contacts.get(p)
+      const repeat =
+        contact &&
+        previous?.other === other &&
+        previous.nx * contact.nx + previous.nz * contact.nz > 0.95
+      // Hold the face through small normal changes at a rounded corner.
+      if (repeat) {
+        contact.nx = previous.nx
+        contact.nz = previous.nz
+      } else if (contact) contacts.set(p, { other, trailer, nx: contact.nx, nz: contact.nz })
+      const loss = !repeat && speed >= mph ? impactDamage((contact?.speed ?? speed) / mph) : 0
       ;[p.x, p.z, p.a] = old
-      if (speed > 0.5 && (gate || (!obstruction && hit)))
+      if (!repeat && speed > 0.5 && (gate || vehicle))
         cite(gate ? 'crossing' : 'collision', p, job, world, ai, weather)
       if (jackknife && speed > 0.3) report('air', 'Jackknife limit • Pull forward')
-      else if (speed > 1.4) {
-        const loss = Math.min(12, Math.ceil(speed * 0.8))
-        if (job.loaded) job.damage = Math.min(75, job.damage + loss)
-        const previously = p.vehicleDamage ?? 0
+      else if (loss) {
+        const cargoLoss = job.loaded ? cargoImpactDamage((contact?.closing ?? speed) / mph) : 0
+        if (cargoLoss) job.damage = Math.min(75, job.damage + cargoLoss)
         damageTruck(p, loss)
         report(
           'bump',
           unroadworthy(p)
-            ? 'Lorry unroadworthy • I for recovery'
-            : previously < enforcementDamage && p.vehicleDamage >= enforcementDamage
-              ? 'Unsafe vehicle • I for repairs'
+            ? 'Lorry unroadworthy • Recovery dispatched'
+            : atRisk(p)
+              ? 'Another collision could leave your lorry unroadworthy • I for repairs'
               : 'Lorry ' +
                 (100 - p.vehicleDamage) +
                 '% intact' +
-                (job.loaded ? ' • Cargo ' + (100 - job.damage) + '%' : ''),
+                (cargoLoss ? ' • Cargo ' + (100 - job.damage) + '%' : ''),
         )
       }
-      p.v = p.cruise = p.acc = 0
+      // Damage uses the original closing speed. Only the momentum response
+      // is shared, using the same gross mass as the power and braking model.
+      if (vehicle && !repeat) contact.closing = shunt(vehicle, model.tare + weight, contact)
+      p.v = contact && !unroadworthy(p) ? deflect(p, old, contact, repeat, dt, job, world, ai) : 0
+      p.cruise = p.acc = 0
       p.gripLimited = false
+      runDistance = Math.hypot(p.x - old[0], p.z - old[1])
     } else if (t) p.trailer = t
   }
-  const travelled = p.v * Math.cos(pitch) * dt
+  if (world.kerbTravel) kerbStep(dt, p, old, oldTrailer, model, world.kerbTravel)
+  const travelled = Math.sign(p.v) * runDistance * Math.cos(pitch)
   if (
     crossing &&
     crossing.gap < travelled &&
@@ -699,8 +850,8 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
     cite('light', p, job, world, ai, weather)
   }
   if (towing && !p.v) p.trailer.v = 0
-  p.metres += Math.abs(p.v) * dt
-  p.serviceKm = (p.serviceKm ?? 0) + (Math.abs(p.v) * dt) / 1000
+  p.metres += runDistance
+  p.serviceKm = (p.serviceKm ?? 0) + runDistance / 1000
   if (broken && Math.abs(p.v) < 0.05) {
     p.v = 0
     p.park = true

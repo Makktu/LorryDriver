@@ -344,12 +344,15 @@ export function trafficRules(c, p, time, grip) {
     const gap = pass.entry - c.s - c.d - pass.setback
     if (gap >= -0.05) {
       const controlled = c.lane.events.some(
-        (e) => e.kind === 'signal' && e.t <= pass.entry && e.t > pass.entry - 28,
+        (e) =>
+          e.kind === 'signal' &&
+          e.t <= pass.entry &&
+          (e.id === pass.first.from || e.t > pass.entry - 28),
       )
       cap = Math.min(cap, Math.sqrt(4.5 ** 2 + 4 * grip * Math.max(0, gap)))
       if (
         gap < 25 &&
-        ((!controlled && circulatingConflict(c, pass, p)) ||
+        ((!controlled && circulatingConflict(c, pass, p, grip)) ||
           (pass.exit - c.s < 48 && exitBlocked(c, { t: pass.exit, gap: 0, nodes: new Set() }, p)))
       ) {
         stop = Math.max(0, gap - 0.8)
@@ -482,6 +485,23 @@ export function trafficRules(c, p, time, grip) {
       const angle = a + (e.rev ? Math.PI : 0)
       const conflict = [p, p.trailer, ...c.near].some((b) => {
         if (!b) return false
+        // On short curved links the following driver can still face
+        // across our lane. Someone further back in the very same queue
+        // cannot claim priority over its head at the next give-way line.
+        if (
+          !e.circle &&
+          !e.mini &&
+          b.lane?.events?.some(
+            (other) =>
+              other.kind === e.kind &&
+              other.r === e.r &&
+              other.rev === e.rev &&
+              other.s === e.s &&
+              nodeDistance(b, other) > d + 1 &&
+              nodeDistance(b, other) < 45,
+          )
+        )
+          return false
         if (!e.circle && !e.mini && b.move?.lead === c && b.move === c.move) return false
         // Stationary queues defer to the ordinary junction reservation
         // after a mutual wait. Moving traffic and the player retain priority.

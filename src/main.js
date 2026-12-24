@@ -1,3 +1,4 @@
+import { suspension } from './kerbs.js'
 import { startBooking } from './express.js'
 import { journeyEstimate, sampleTraffic } from './journey.js'
 import { couple, parked, dock, guide } from './artic.js'
@@ -14,6 +15,7 @@ import {
   garageFor,
   nearestGarage,
   maintain,
+  breakdown,
   towToGarage,
   unroadworthy,
 } from './maintenance.js'
@@ -323,6 +325,23 @@ function pause(mode) {
   }
   sound.update(p, state.cab, !!mode)
 }
+function compulsoryRecovery() {
+  state.workshop = breakdown(p, job)
+  state.stop = state.receipt = state.workshopNotice = null
+  state.overhead = false
+  state.until = state.ticketUntil = 0
+  state.nav = directions()
+  pause('recovery')
+  setTimeout(() => {
+    towToGarage(p, state.workshop.garage)
+    state.nav = directions()
+    camHeading = p.a
+    head = headPitch = orbit = tilt = signalAngle = 0
+    navTimer = 0
+    pausedFrame = false
+    pause('workshop')
+  }, 3500)
+}
 function recover() {
   const blockers = [...ai.cars, ...ai.people]
   if (p.trailer && !p.trailer.coupled) blockers.push(p.trailer)
@@ -369,6 +388,7 @@ function finishBoard() {
 function action(key, choice) {
   const newGame = key === 'new-game'
   sound.start()
+  if (state.pause === 'recovery') return
   if (state.pause === 'delivery') {
     if (state.deliverySettled && ['next-jobs', 'enter'].includes(key)) {
       state.delivery = null
@@ -409,22 +429,10 @@ function action(key, choice) {
   }
   if (state.pause === 'workshop') {
     if (key === 'escape') {
+      if (unroadworthy(p)) return
       state.workshop = null
       state.workshopNotice = null
       return pause('')
-    }
-    if (key === 'tow-garage' && state.workshop?.recovery) {
-      if (!towToGarage(p, job, state.workshop)) return
-      state.stop = state.workshop.garage
-      state.workshop = { garage: state.stop }
-      state.workshopNotice = 'Recovered to the workshop. Select repair to restore roadworthiness.'
-      state.nav = directions()
-      camHeading = p.a
-      head = headPitch = orbit = tilt = signalAngle = 0
-      navTimer = 0
-      pausedFrame = false
-      pause('workshop')
-      return
     }
     if (['repair-truck', 'service-truck', 'both-truck'].includes(key)) {
       if (maintain(p, job, key.split('-')[0], yards)) {
@@ -482,6 +490,7 @@ function action(key, choice) {
     navTimer = 0
     state.nav = directions()
     pausedFrame = false
+    if (unroadworthy(p)) return compulsoryRecovery()
     if (newGame) return openBoard(job.from, true)
     if (state.pause === 'title') return pause('')
     pause('menu')
@@ -606,14 +615,6 @@ function action(key, choice) {
       state.workshopNotice = null
       return pause('workshop')
     }
-    if (unroadworthy(p)) {
-      if (Math.abs(p.v) > 0.05) return report('', 'Stop before requesting recovery')
-      const destination = nearestGarage(p, yards)
-      if (!destination) return report('', 'No workshop available')
-      state.workshop = { ...destination, recovery: true }
-      state.workshopNotice = null
-      return pause('workshop')
-    }
     state.stop = state.stop?.garage ? null : nearestGarage(p, yards)?.garage || null
     state.nav = directions()
     navTimer = 0
@@ -651,7 +652,6 @@ function action(key, choice) {
     return
   }
   if (key === 'r' && !job.wait) {
-    if (unroadworthy(p)) return action('i')
     const found = recover()
     camHeading = p.a
     navTimer = 0
@@ -865,8 +865,9 @@ function draw(dt) {
 
   sun.target.position.set(p.x + sin * 16, pose.y, p.z - cos * 16)
 
-  lorry.root.position.set(p.x, pose.y + 0.015, p.z)
-  lorry.root.rotation.set(pose.pitch, -p.a, pose.roll, 'YXZ')
+  const bump = suspension(p)
+  lorry.root.position.set(p.x, pose.y + 0.015 + bump.y, p.z)
+  lorry.root.rotation.set(pose.pitch + bump.pitch, -p.a, pose.roll + bump.roll, 'YXZ')
   lorry.update(
     dt,
     p.v,
@@ -890,11 +891,13 @@ function draw(dt) {
     if (root.visible) {
       const surface = world.terrain.vehiclePose(t, 5.35, 3.55)
       // Support the box at the fifth wheel and at its own tri-axle bogie.
-      const front = t.coupled ? pose.y - 1.25 * pose.grade : surface.y + 5.35 * surface.grade
-      const back = surface.y - 3.55 * surface.grade
+      const front = t.coupled
+        ? pose.y + bump.y - 1.25 * (pose.grade + bump.pitch)
+        : surface.y + 5.35 * surface.grade
+      const back = surface.y - 3.55 * surface.grade + (t.coupled ? bump.rear : 0)
       const grade = (front - back) / 8.9
       root.position.set(t.x, back + 3.55 * grade + 0.015, t.z)
-      root.rotation.set(Math.atan(grade), -t.a, surface.roll, 'YXZ')
+      root.rotation.set(Math.atan(grade), -t.a, surface.roll + (t.coupled ? bump.lean : 0), 'YXZ')
       trailerMesh.update(t, p)
     }
   }
@@ -971,12 +974,16 @@ function frame(now) {
         break
       }
       drive(step, p, keys, job, world, ai, report, weather)
+      if (unroadworthy(p)) {
+        compulsoryRecovery()
+        break
+      }
       if (job.failed) {
         pause('failed')
         break
       }
       walkers.update(step, p, ai.cars)
-      ai.update(step, p, ai.people, weather)
+      ai.update(step, p, ai.people, weather, world)
       if (p.indicator) {
         signalAngle += wrap(p.a - a) * p.indicator
         if (signalAngle > 0.56 && Math.abs(p.steer) < 0.13) p.indicator = 0

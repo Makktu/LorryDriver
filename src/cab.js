@@ -1,12 +1,6 @@
 import { duration } from './journey.js'
 import { fuelColour, litres } from './fuel.js'
-import {
-  condition,
-  conditionColour,
-  enforcementDamage,
-  serviceInterval,
-  unroadworthy,
-} from './maintenance.js'
+import { condition, conditionColour, atRisk, serviceInterval, unroadworthy } from './maintenance.js'
 import { pivots, windscreen } from './rain.js'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -105,8 +99,7 @@ function cluster(screen, { p, weather, job }) {
   )
   legend(g, p.limit + ' mph', 600, 65, 28, mph > p.limit + 0.5 ? '#ff5757' : '#ffbc59')
   if (unroadworthy(p)) legend(g, 'UNROADWORTHY', 540, 119, 26, '#ff5757')
-  else if ((p.vehicleDamage ?? 0) >= enforcementDamage)
-    legend(g, 'REPAIR REQUIRED', 540, 119, 25, '#ff5757')
+  else if (atRisk(p)) legend(g, 'REPAIR REQUIRED', 540, 119, 25, '#ff5757')
   else if ((p.serviceKm ?? 0) >= serviceInterval) legend(g, 'SERVICE DUE', 540, 119, 29, '#ffbc59')
   else if (p.gripLimited || p.unstable)
     legend(g, p.unstable ? 'SLOW DOWN' : 'LOW GRIP', 540, 119, 33, '#ffbc59')

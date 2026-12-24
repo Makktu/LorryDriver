@@ -878,6 +878,31 @@ h2 {
 .workshop-note {
   margin: 9px 0 12px;
 }
+.tow-receipt {
+  padding: 12px 14px;
+  border-left: 3px solid #ff7770;
+  background: #0d1924;
+  border-radius: 5px;
+  color: #ff938a;
+}
+.tow-receipt div {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  color: var(--dim);
+}
+.tow-progress {
+  margin-top: 16px;
+  height: 4px;
+  background: var(--gold);
+  transform-origin: left;
+  animation: recovering 3.5s linear;
+}
+@keyframes recovering {
+  from {
+    transform: scaleX(0);
+  }
+}
 .modal.finance-sheet {
   width: min(1080px, 94vw);
   max-height: none;

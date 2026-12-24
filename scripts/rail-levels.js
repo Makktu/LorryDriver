@@ -139,11 +139,14 @@ for (const line of lines) {
   }
   let level = smooth(base, 30)
   // Grade envelopes from every constraint along the line.
-  const envelope = (points, sign, g) => {
+  const envelope = (points, sign, g, ease = 0) => {
     const e = new Array(n).fill(sign * -Infinity)
     for (const [k, y] of points)
       for (let j = 0; j < n; j++) {
-        const v = y - sign * g * Math.abs(j - k) * step
+        // A parabolic crest has zero grade at the bridge and meets the
+        // straight approach tangentially at the end of the easement.
+        const d = Math.abs(j - k) * step
+        const v = y - sign * g * (d < ease ? (d * d) / (2 * ease) : d - ease / 2)
         e[j] = sign > 0 ? Math.max(e[j], v) : Math.min(e[j], v)
       }
     return e
@@ -160,7 +163,7 @@ for (const line of lines) {
   for (let pass = 0; pass < 3; pass++) level = clamp(limit(smooth(level, 15), steepest))
   // Where the mapped layers disagree, a road passing under a rail bridge
   // still gets its headroom, over a short, steeper local ramp.
-  const hump = envelope(lows, 1, 0.06)
+  const hump = envelope(lows, 1, 0.06, 55)
   if (level.some((v, j) => v < hump[j] - 0.05)) {
     conflicts++
     for (let pass = 0; pass < 2; pass++)
@@ -170,6 +173,25 @@ for (const line of lines) {
       ).map((v, j) => Math.max(v, hump[j]))
   }
   for (const [k, y] of fixed) level[k] = y
+  // Spread sharp changes of grade along the approach, keeping clearances
+  // and gate levels fixed. Distribute curvature over all three samples
+  // so even a constrained bridge crest gains a gradual transition.
+  for (const [k, y] of fixed) low[k] = high[k] = y
+  for (let pass = 0; pass < 90; pass++) {
+    for (let k = 1; k < n - 1; k++) {
+      const bend = level[k - 1] + level[k + 1] - 2 * level[k]
+      const excess = Math.abs(bend) - 0.018
+      if (excess <= 0) continue
+      const d = (Math.sign(bend) * excess) / 6
+      for (let j = k - 1; j <= k + 1; j++)
+        level[j] = Math.max(low[j], Math.min(high[j], level[j] + (j === k ? 2 : -1) * d))
+    }
+    // Spread the rise outwards rather than steepening either approach.
+    for (let j = 1; j < n; j++)
+      level[j] = Math.min(high[j], Math.max(level[j], level[j - 1] - 0.06 * step))
+    for (let j = n - 2; j >= 0; j--)
+      level[j] = Math.min(high[j], Math.max(level[j], level[j + 1] - 0.06 * step))
+  }
   out.push(level.map((y) => Math.round(y * 100)))
   // Parapets wherever the line is carried over a gap, as [first, last] samples.
   const runs = []

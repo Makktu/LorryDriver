@@ -22,7 +22,7 @@ for (const r of roads) {
 }
 for (const r of deckRoads)
   for (const e of r.parts) {
-    const pad = r.w + 4,
+    const pad = r.w + 7,
       x = e.x + e.dx * e.len,
       z = e.z + e.dz * e.len
     for (let i = Math.floor((Math.min(x, e.x) - pad) / 16); i * 16 <= Math.max(x, e.x) + pad; i++)
@@ -44,11 +44,20 @@ export function deckLift(x, z, reference, resolved = false) {
   for (const e of edges) {
     const u = x - e.x,
       v = z - e.z
-    const k = Math.min(e.len, Math.max(0, u * e.dx + v * e.dz))
+    const alongPart = u * e.dx + v * e.dz
+    const k = Math.min(e.len, Math.max(0, alongPart))
     const d2 = (u - k * e.dx) ** 2 + (v - k * e.dz) ** 2
-    const radius2 = (e.r.w + 4) ** 2
+    const radius2 = (e.r.w + 7) ** 2
     if (d2 >= radius2) continue
-    const h = liftAt(e.r, e.s + k)
+    // Clamping the height at every polyline vertex flattens the end of
+    // each strip. Continue the longitudinal grade through its overlap.
+    const s = e.s + alongPart
+    let h = liftAt(e.r, s)
+    if (s < 0 || s > e.r.len) {
+      const end = s < 0 ? 0 : e.r.len
+      const step = Math.min(5, e.r.len) * (s < 0 ? 1 : -1)
+      h = Math.max(0, h + ((s - end) * (liftAt(e.r, end + step) - h)) / step)
+    }
     // Never weld an underpass to the deck above it.
     const separation = Math.abs(h - reference)
     if (separation > 2.5) stacked = true
@@ -58,7 +67,7 @@ export function deckLift(x, z, reference, resolved = false) {
     }
     if (separation >= 3.8) continue
     const fade = Math.min(1, (3.8 - separation) / 1.3)
-    const weight = (fade * fade * (3 - 2 * fade) * (1 - d2 / radius2) ** 2) / (5 + d2)
+    const weight = (fade * fade * (3 - 2 * fade) * (1 - d2 / radius2) ** 2) / (9 + d2)
     sum += weight * h
     total += weight
   }

@@ -28,6 +28,14 @@ lines.forEach((line, id) => {
   }
 })
 
+// Each bogie stays on its own line even at switches and streaming seams.
+export function railHeight(line, s) {
+  const levels = data.levels[line.id]
+  const u = Math.max(0, Math.min(levels.length - 1, s / data.step))
+  const k = Math.min(levels.length - 2, Math.floor(u))
+  return (levels[k] + (levels[k + 1] - levels[k]) * (u - k)) / 100
+}
+
 // Level, distance from the line and whether the line is on a bridge there.
 export function railLevel(x, z) {
   const parts = index.get(Math.floor(x / cell) * 100000 + Math.floor(z / cell))
@@ -40,11 +48,8 @@ export function railLevel(x, z) {
     best = { id, s: s + t, d }
   }
   if (!best) return null
-  const levels = data.levels[best.id],
-    u = Math.min(levels.length - 1, best.s / data.step),
-    k = Math.min(levels.length - 2, Math.floor(u))
-  const y = (levels[k] + (levels[k + 1] - levels[k]) * (u - k)) / 100
-  const at = Math.round(u)
+  const y = railHeight(lines[best.id], best.s)
+  const at = Math.round(best.s / data.step)
   const bridge = data.decks[best.id].some(([a, b]) => at >= a && at <= b)
   return { y, d: best.d, bridge }
 }

@@ -1,6 +1,6 @@
 import { meterEntries, meterMinis, nodeDistance } from './roundabouts.js'
 import { isBusRoad } from './bus-services.js'
-import { foulsCrossing, updateCrossings } from './railway.js'
+import { foulsCrossing, gateBlocks, updateCrossings } from './railway.js'
 import { restriction } from './control.js'
 import { planRules, trafficRules } from './rules.js'
 import { catchment, journey, leftTrack } from './flow.js'
@@ -182,6 +182,24 @@ function yieldAt(c, near, p) {
   if (c.move?.lead === c) return false
   if (m.wait) return true
   const lead = near.find((b) => b.id === m.owner)
+  // The booking protects a movement from conflicting arms. Followers
+  // on the same green can use it while their own signal and exit allow.
+  if (
+    sameJunction(c, lead) &&
+    m.arm &&
+    m.arm === lead.node.arm &&
+    lead.node.delta < m.delta &&
+    !lead.node.wait &&
+    c.lane.events.some(
+      (e) =>
+        e.kind === 'signal' &&
+        !e.crossing &&
+        (e.id === m.id || e.nodes?.has(m.id)) &&
+        e.t <= m.t &&
+        m.t - e.t < 35,
+    )
+  )
+    return false
   if (
     sameJunction(c, lead) &&
     Math.abs(lead.node.turn) < 0.35 &&
@@ -278,7 +296,7 @@ function poseAt(c, d) {
   q.z = (rear.z + front.z) / 2
   q.a = Math.atan2(front.x - rear.x, rear.z - front.z)
   const shift = c.edge ?? 0
-  if (shift > 0) {
+  if (shift) {
     q.x -= shift * Math.cos(q.a)
     q.z -= shift * Math.sin(q.a)
   }
@@ -430,6 +448,9 @@ function negotiate(cars, clock, p, people) {
   }
 }
 
+function behind(c, b) {
+  return (b.x - c.x) * Math.sin(c.a) - (b.z - c.z) * Math.cos(c.a) < -c.d
+}
 function safeSpeed(c, near, p, people, conditions) {
   const { pace, grip, extraGap } = conditions
   const road = c.rules.road
@@ -503,11 +524,74 @@ function safeSpeed(c, near, p, people, conditions) {
   // allowance for vehicle lengths, lane changes and curved paths.
   const candidates = []
   for (const b of obstacles) {
+    // An impact can leave the bumpers inside the usual planning margin.
+    // Let the front vehicle move off, still checking actual body clearance.
+    if (c.pullClear > 0 && !b.walker && behind(c, b)) continue
     const predicts = motorway || b === p || b.walker
     const speed = predicts ? (b.v ?? 0) : 0
     const reach = horizon + 2.2 * Math.abs(speed) + c.d + (b.d ?? 4.1) + 24
     if ((b.x - c.x) ** 2 + (b.z - c.z) ** 2 > reach ** 2) continue
+    // Follow a moving leader along our lane instead of repeatedly
+    // braking for the space it occupied at the last decision. Keep
+    // cross traffic, pedestrians and the free-steering player in the
+    // swept-path check. The per-frame body check still applies to all.
+    if (
+      !motorway &&
+      b.lane &&
+      b.v > 0.2 &&
+      !b.shunt &&
+      !b.move &&
+      Math.abs((c.lift ?? 0) - (b.lift ?? 0)) < 3.8
+    ) {
+      const dx = b.x - c.x,
+        dz = b.z - c.z
+      const along = dx * Math.sin(c.a) - dz * Math.cos(c.a)
+      const distance = Math.hypot(dx, dz)
+      if (distance < Math.min(38, horizon + c.d + b.d)) {
+        // On tight turns the straight-line chord can undershoot the
+        // leader by several metres. Align both plans at their common
+        // junction and measure progress around the corner.
+        const turn =
+          node?.arm &&
+          ordinaryJunction(node) &&
+          Math.abs(node.turn) > 0.4 &&
+          b.lane.nodes.find(
+            (n) =>
+              n.id === node.id &&
+              n.arm === node.arm &&
+              Math.abs(n.turn - node.turn) < 0.1 &&
+              Math.abs(nodeDistance(b, n)) < 28,
+          )
+        const offset = turn ? node.delta - nodeDistance(b, turn) : distance
+        const q = (turn || along > c.d) && c.lane.sample(c.s + offset)
+        if (q && offset > c.d && Math.hypot(q.x - b.x, q.z - b.z) < 1.45 && Math.cos(q.a - b.a) > 0.94) {
+          const free = distance - c.d - b.d - 1.65 - extraGap
+          // Use path distance for pacing and physical separation for braking.
+          const progress = turn ? Math.max(0, Math.min(2.5, offset - distance)) : 0
+          const headway = (c.d > 3 ? 1.55 : 1.2) + extraGap * 0.2
+          target = Math.min(
+            target,
+            Math.sqrt(Math.max(0, b.v * b.v + 7 * grip * free)),
+            Math.max(0, b.v + (free + progress - headway * c.v) * 0.65),
+          )
+          continue
+        }
+      }
+    }
+    // An admitted vehicle can pull away from a stationary neighbour
+    // alongside or behind it at a shared entrance. Check the whole path at the hard
+    // clearance so the front can't cut across an occupied lane.
+    const pullingAway =
+      c.node?.entering &&
+      b.node?.entering &&
+      sameJunction(c, b) &&
+      b.lane &&
+      b.v < 0.2 &&
+      c.v < 2.5 &&
+      Math.cos(c.a - b.a) > 0.8 &&
+      (b.x - c.x) * Math.sin(c.a) - (b.z - c.z) * Math.cos(c.a) < 0
     candidates.push({
+      pullingAway,
       b,
       predicts,
       vx: Math.sin(b.a) * speed,
@@ -519,11 +603,11 @@ function safeSpeed(c, near, p, people, conditions) {
     for (let d = 0; d < Math.min(clearance + 2 + extraGap, horizon); d += 1.15) {
       const q = poseAt(c, d)
       const t = clamp(d / Math.max(3, c.v), 0, 2.2)
-      for (const { b, predicts, vx, vz, future } of candidates) {
+      for (const { b, predicts, vx, vz, future, pullingAway } of candidates) {
         // Opposing traffic passing a long vehicle at a narrow exit can
         // creep past with less side clearance. Keep the hard body check.
         const passing = b.lane && Math.cos(q.a - b.a) < -0.8 && c.v < 3 && b.v < 3
-        const tight = c.move?.lead === c && b.move === c.move && b.v < 0.4 && c.v < 2.5
+        const tight = pullingAway || (c.move?.lead === c && b.move === c.move && b.v < 0.4 && c.v < 2.5)
         const gap = b.walker ? 0.52 : tight ? 0.11 : passing ? 0.14 : 0.38
         if (overlaps(q, b, gap)) {
           clearance = Math.min(clearance, Math.max(0, d - (tight ? 0.65 : 1.8 + extraGap)))
@@ -551,6 +635,84 @@ export function updateStopLamps(c, dt, speed, blocked) {
   c.braking = c.brakeHold > 0
   const level = c.brakeLevel ?? 0
   c.brakeLevel = level + ((c.braking ? 1 : 0) - level) * (1 - Math.exp(-dt * (c.braking ? 30 : 9)))
+}
+
+// Approximate running masses in tonnes, including occupants and cargo.
+const trafficMass = { bike: 0.32, car: 1.35, estate: 1.75, van: 2.8, lorry: 13, bus: 15 }
+const massOf = (c) => trafficMass[c.type] ?? trafficMass.car
+
+// Inelastic collision with a small rebound. Split the normal impulse by
+// mass, retaining the signed motion separately from the AI's forward speed.
+export function shunt(c, mass, { nx, nz, closing }) {
+  if (!c.lane || closing < 0.1) return closing
+  const impulse = (1.08 * closing * mass * massOf(c)) / (mass + massOf(c))
+  const kick = impulse / massOf(c)
+  const sin = Math.sin(c.a),
+    cos = Math.cos(c.a)
+  const v = (c.shunt?.v ?? c.v) + kick * (nx * sin - nz * cos)
+  const side = (c.shunt?.side ?? 0) + kick * (nx * cos + nz * sin)
+  // A small tap at cruising speed should only shed the added speed.
+  const resume = kick < 4 && v > 0 ? Math.min(v, c.shunt?.resume ?? c.v) : 0
+  c.shunt = { v, side, resume, hold: Math.min(1.8, kick * 0.1) }
+  c.v = Math.max(0, v)
+  c.move = null
+  c.back = 0
+  return impulse / mass
+}
+
+function slideTraffic(c, dt, grip, cars, p, people, world) {
+  const motion = c.shunt
+  const brake = (v, rate) => Math.sign(v) * Math.max(0, Math.abs(v) - rate * grip * dt)
+  // Sample short steps even if the caller is running at a low frame rate.
+  const steps = Math.max(1, Math.ceil((Math.hypot(motion.v, motion.side) * dt) / 0.35))
+  for (let i = 0; i < steps && (motion.v || motion.side); i++) {
+    const travel = (motion.v * dt) / steps
+    const edge = c.edge ?? 0
+    const offset = clamp(edge - (motion.side * dt) / steps, -1.25, 1.25)
+    const q = poseAt(c, travel)
+    q.x -= (offset - edge) * Math.cos(q.a)
+    q.z -= (offset - edge) * Math.sin(q.a)
+    // Physical obstructions still apply even if momentum carries us over a stop line.
+    if (
+      overlaps(q, p) ||
+      (p.trailer && overlaps(q, p.trailer)) ||
+      people.some((b) => overlaps(q, b, 0.18)) ||
+      gateBlocks(q.x, q.z, c.x, c.z) ||
+      world?.obstaclesAt?.(q.x, q.z).some((b) => overlaps(q, { ...b, a: Math.atan2(b.s, b.c) }))
+    ) {
+      motion.v = motion.side = 0
+      break
+    }
+    const next = cars.find((b) => b !== c && !b.idle && overlaps(q, b))
+    if (next) {
+      // Pass a rear-end shunt down a queue without stepping into the next car.
+      const sign = Math.sign(motion.v)
+      const nx = sign * Math.sin(c.a),
+        nz = -sign * Math.cos(c.a)
+      const ahead = (next.x - c.x) * nx + (next.z - c.z) * nz
+      const closing =
+        Math.abs(motion.v) - (next.shunt?.v ?? next.v) * (nx * Math.sin(next.a) - nz * Math.cos(next.a))
+      if (ahead > c.d && closing > 0.2) {
+        const lost = shunt(next, massOf(c), { nx, nz, closing })
+        motion.v = sign * Math.max(0, Math.abs(motion.v) - lost)
+      } else motion.v = 0
+      motion.side = 0
+      break
+    }
+    Object.assign(c, q)
+    c.edge = offset
+    c.s = c.length < 1e8 ? (c.s + travel + c.length) % c.length : c.s + travel
+    if (Math.abs(offset) >= 1.25) motion.side = 0
+  }
+  motion.v = brake(motion.v, 6.8)
+  motion.side = brake(motion.side, 9)
+  updateStopLamps(c, dt, Math.abs(motion.v), true)
+  c.v = Math.max(0, motion.v)
+  c.blink = 0
+  if (!motion.side && Math.abs(motion.v) <= motion.resume && (motion.v || (motion.hold -= dt) <= 0)) {
+    c.shunt = null
+    c.pullClear = 1.5
+  }
 }
 
 export function createTraffic(terrain) {
@@ -635,6 +797,8 @@ export function createTraffic(terrain) {
     origin,
     minute = -1
   function retire(c, releaseRoute = true) {
+    c.shunt = null
+    c.pullClear = 0
     c.idle = true
     c.x = -1000 - 30 * c.id
     c.z = -1000
@@ -769,7 +933,7 @@ export function createTraffic(terrain) {
   let clock = 0,
     think = 0
   let conditions
-  function update(dt, p, people = [], weather) {
+  function update(dt, p, people = [], weather, world) {
     clock += dt
     updateCrossings(clock, dt, p, cars)
     think -= dt
@@ -815,7 +979,7 @@ export function createTraffic(terrain) {
           c.grade = terrain.vehiclePose(c, axle, axle, c.w * 0.8).grade
         }
 
-        c.lane.planLane?.(c, [p, ...c.near])
+        if (!c.shunt) c.lane.planLane?.(c, [p, ...c.near])
         c.target = safeSpeed(c, c.near, p, walkers, conditions)
       }
       for (const id of owners.keys()) if (!claims.has(id)) owners.delete(id)
@@ -823,6 +987,11 @@ export function createTraffic(terrain) {
     }
     for (const c of cars) {
       if (c.idle) continue
+      if (c.shunt) {
+        slideTraffic(c, dt, conditions.grip, cars, p, people, world)
+        if (!c.shunt) think = 0
+        continue
+      }
       const gravity = -9.81 * (c.grade ?? 0)
       const power = c.type === 'lorry' || c.type === 'bus' ? 1.55 : 2.4
       const v = Math.max(
@@ -857,9 +1026,9 @@ export function createTraffic(terrain) {
       pose.x -= change * Math.cos(pose.a)
       pose.z -= change * Math.sin(pose.a)
       const blocked =
-        overlaps(pose, p, 0.12) ||
-        (p.trailer && overlaps(pose, p.trailer, 0.12)) ||
-        c.near.some((b) => overlaps(pose, b, 0.11)) ||
+        overlaps(pose, p, c.pullClear > 0 && behind(c, p) ? 0 : 0.12) ||
+        (p.trailer && overlaps(pose, p.trailer, c.pullClear > 0 && behind(c, p.trailer) ? 0 : 0.12)) ||
+        c.near.some((b) => overlaps(pose, b, c.pullClear > 0 && behind(c, b) ? 0 : 0.11)) ||
         people.some((b) => overlaps(pose, b, 0.18))
       updateStopLamps(c, dt, v, blocked || travel < dt * v)
       c.v = blocked || travel < dt * v ? 0 : Math.min(v, c.rules.cap)
@@ -868,6 +1037,7 @@ export function createTraffic(terrain) {
         if (back) c.back += travel
         c.edge = (c.edge ?? 0) + change
         c.s = s
+        if (c.pullClear > 0) c.pullClear -= Math.abs(travel)
       }
       const normal =
         c.node && Math.abs(c.node.turn) > 0.47 && c.node.delta < 26 && c.node.delta > -4

@@ -8,6 +8,18 @@ You can drive from Willenhall to Rugby, Leamington Spa, Nuneaton, Bedworth and H
 
 Press **M** and choose **Streets only** to inspect the street network and building footprints without the freight overlays. Use the mouse wheel or **+** and **−** to zoom, drag to pan and double-click or choose **Fit** to reset. The map is north-up. Hover over a street for its name and British National Grid coordinates and model height in metres above Ordnance Datum Newlyn (ODN). Choose **Show route** to see the depots and delivery preview again. Press **M** to drive.
 
+### St James Lane, Willenhall
+
+Follow St James Lane from London Road past St Anne’s, the school gates and the shops near Bridgecote. At Willenhall Lane, the iron truss carries the footway alongside the road over the railway. The buildings follow the game’s mapped footprints. Individual frontages, dates of shop signs and bridge dimensions are approximate.
+
+Street references include [the footbridge](https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=52.38858,-1.45155&heading=149), [St Anne’s](https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=52.38499,-1.46492&heading=321), [the shop forecourt](https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=52.38773,-1.45491&heading=339) and Geograph photographs by [Mike Faherty](https://www.geograph.org.uk/photo/2169649), [David Stowell](https://www.geograph.org.uk/photo/34685), [Robin Stott](https://www.geograph.org.uk/photo/5247690) and Nigel Mykura at [the crossing](https://www.geograph.org.uk/photo/7518981) and [Bridgecote](https://www.geograph.org.uk/photo/7518983). Models and signage are generated locally.
+
+### Remembrance Road, Willenhall
+
+Drive from St James Lane towards Robin Hood Road to see the brick terraces, Hagard Community Centre and shopping parade. The buildings use the mapped footprints. The shop mix, signs, individual house details and elevations hidden from the street are interpretations.
+
+Visual references include the Cooke Rudling photographs of [the Betty Ennis Hub](https://cookerudling.com/commercial/1-remembrance-road-willenhall-coventry-cv3-3dp/), [the mini market](https://cookerudling.com/commercial/2-remembrance-road-willenhall-coventry-cv3-3dp/), [Unit 3](https://cookerudling.com/commercial/unit-3-remembrance-road-willenhall-coventry-cv3-3dp/) and [Unit 5](https://cookerudling.com/commercial/5-remembrance-road-willenhall-coventry-cv3-3dp/), plus [Yopa’s residential street view](https://www.yopa.co.uk/properties/details/481040). The game draws the shop signs and window displays locally. No reference photographs are bundled.
+
 ## Driving career
 
 **New Game** starts on Day 1 with £0. **Load Game** opens the browser slot or imports a JSON file. Use **Esc → Main menu** to look at the controls or switch games. Resume returns to your current drive.
@@ -31,9 +43,15 @@ Loans credit the cash account immediately. At each midnight the bank charges int
 
 ## Vehicle condition and servicing
 
-Impacts damage the lorry even when driving empty. Engine power, maximum speed, steering response and braking progressively deteriorate. The LORRY gauge and cab instruments show condition. At 60% condition or below, each passing police patrol that sees the unsafe vehicle can issue a £300 fine plus the usual balance surcharge. At 20% condition or below the drivetrain shuts down and the lorry must stop.
+Impacts damage the lorry even when driving empty. Damage follows closing speed and the angle of contact. A direct 5 mph bump costs 1 condition point, a 30 mph impact costs 18 and a 56 mph impact costs 49. Hitting a car doing 51 mph in the same direction at 56 mph counts as a 5 mph bump. A direct head-on collision adds the two speeds. Glancing scrapes do less damage and let the lorry slide along a clear surface. Steeper hits scrub off more speed. A direct shunt transfers momentum to the vehicle ahead. A stationary obstacle stops a square impact. Sustained rubbing counts as one contact. A single impact can take at most 49 points, leaving a pristine lorry just roadworthy. Loaded cargo takes the same impact damage up to its existing 75% cumulative cap.
 
-Press **I** to route to the nearest HGV workshop, or choose a workshop from the regional map. Workshops have blue service bays beside the loading bays at 23 freight depots across the region. Stop in the marked bay and press **I** to open repair and routine service quotes. Repairs restore collision damage. Routine service clears wear from mileage, with a gameplay service interval of 150 km. Both are billed even if they take your balance below zero. If the lorry breaks down, stop and press **I** to request paid recovery to a workshop. Recovery keeps the active job and any coupled trailer. Condition and service mileage are saved with the vehicle, and damaged lorries have lower trade-in credit.
+The collision response uses the lorry’s current mass, including cargo and any coupled trailer. Approximate traffic masses range from 0.32 tonnes for a motorbike and rider to 15 tonnes for a bus. A struck vehicle can slide forwards or backwards along its route, with sideways displacement limited to 1.25 metres from its lane path. A hard shunt can push the next vehicle in a queue. Drivers brake and regain control more slowly on wet roads.
+
+Engine power, maximum speed, steering response and braking progressively deteriorate. The LORRY gauge and cab instruments show condition. At 62% condition or below, a flashing gauge warns that one more hard impact could end the job. At 60% or below, each passing police patrol that sees the unsafe vehicle can issue a £300 fine plus the usual balance surcharge.
+
+At **50% condition or below**, any active contract is cancelled with no payout. Dispatch takes back the trailer. Even when driving empty, you incur a £1,500 unroadworthiness fine plus 2% of any positive balance, and recovery costs £850 plus £75 per started kilometre. The recovery notice shows the lost pay separately from the charges. After 3.5 seconds the lorry is automatically taken to the nearest workshop. Choose repair or repair and service before leaving. Bank finance is available, and repairs are allowed in debt. Release the parking brake with **B** to drive away empty.
+
+Press **I** to route to the nearest HGV workshop, or choose a workshop from the regional map. Workshops have blue service bays beside the loading bays at 23 freight depots across the region. Stop in the marked bay and press **I** to open repair and routine service quotes. Repairs restore collision damage. Routine service clears wear from mileage, with a gameplay service interval of 150 km. Both are billed even if they take your balance below zero. Condition and service mileage are saved with the vehicle, and damaged lorries have lower trade-in credit.
 
 ## Lorry dealership
 
@@ -126,7 +144,7 @@ For upgrade testing, **Esc → Developer → +£100,000** adds cash per click wi
 | E | Load or unload |
 | N | Route to diesel or return to job |
 | P | Start or stop refuelling, or request roadside diesel when empty |
-| I | Route to workshop, use the service bay or request breakdown recovery |
+| I | Route to workshop or use the service bay |
 | O | Finances and bank loans |
 | C | Switch cab and follow cameras |
 | Mouse in the cab | Move towards either edge to look out of the corresponding side window. Move back to the middle or press Q to face ahead |
@@ -264,6 +282,7 @@ node scripts/profiles.js
 .checks/map-tools/bin/python scripts/structures.py .checks/west-midlands.osm.pbf .checks/warwickshire.pbf .checks/leics.pbf
 node scripts/rail-decks.js
 node scripts/rail-levels.js
+node scripts/rail-joints.js
 npm test
 npm run build
 ```
@@ -296,7 +315,7 @@ The [structure builder](./scripts/structures.py) compares the mapped layers at 2
 
 The [rail bridge builder](./scripts/rail-decks.js) intersects the road network with streamed railway geometry. Mapped barrier crossings remain at grade. Tagged rail bridges and adjacent tracks go above the road. Other tracks pass below a road deck, including both carriageways of the A45 Kenpas Highway. These clearances are estimated for the simulation. Road decks over the railway take their clearance from the surveyed track bed beneath, not from the ground correction that already carries the carriageway across.
 
-The [rail level builder](./scripts/rail-levels.js) engineers a vertical profile for each service line every 5 m, written to [rail-levels.json](./src/rail-levels.json). It starts from the median surveyed ground across the formation, spans the LiDAR holes under rail bridges, smooths the result and limits it to a 2.5% gradient. It keeps 6.2 m of headroom over roads beneath and 6.6 m of cover under road decks, and meets level crossings at road height. Trains and track use this level, and the grass opens into a cutting wherever the formation is below the ground, including beneath road bridges. Sidings off the service lines keep the local estimate. Rerun it after rail-decks.js.
+The [rail level builder](./scripts/rail-levels.js) engineers a vertical profile for each service line every 5 m, written to [rail-levels.json](./src/rail-levels.json). It starts from the median surveyed ground across the formation, spans the LiDAR holes under rail bridges, smooths the result and targets a maximum gradient of 2.5%, with eased ramps of up to 6% where clearance constraints conflict. It keeps 6.2 m of headroom over roads beneath and 6.6 m of cover under road decks, and meets level crossings at road height. Trains and track use this level, and the grass opens into a cutting wherever the formation is below the ground, including beneath road bridges. Each bogie follows its own line by distance. After regenerating the profiles, run [the joint builder](./scripts/rail-joints.js) to smooth the static track joins across tile boundaries, including switches and sidings.
 
 The lorry and traffic sample the selected surface at the axles. Navigation, recovery, lighting, collision and the chase camera account for the deck offset. Supports and railings are procedural. The lower road at a tunnel crossing follows the ground model and the upper road is raised. These heights, grades and spans are estimates for driving. The model covers road-over-road crossings, excluding independent railway bridges and tunnels without an intersecting drivable road.
 

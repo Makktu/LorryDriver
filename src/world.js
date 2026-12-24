@@ -1,3 +1,8 @@
+import { kerbTravel } from './kerbs.js'
+import { posts, streetPlate, clearKerb, freeOfPosts, gantrySpan } from './roadside.js'
+import { barrierBatch, barrierEdge, barrierSpans, clearBarrier } from './barriers.js'
+import { ironBridge, approachWalls, schoolFence } from './st-james.js'
+import { parkingSite, carPark, site, driveway } from './precinct-parking.js'
 import { deckLift, deckRoads, deckPoint } from './decks.js'
 import { stations } from './fuel.js'
 import { forecourt } from './forecourt.js'
@@ -45,6 +50,10 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
   const clock = townClock()
   const ruralUniforms = { rippleTime: { value: 0 }, skyTint: { value: new T.Color() } }
   const shapes = {
+    shelterGlass: [
+      cube,
+      new T.MeshPhongMaterial({ transparent: true, opacity: 0.29, depthWrite: false }),
+    ],
     glow: [cube, new T.MeshBasicMaterial()],
     spray: [
       flat,
@@ -120,7 +129,9 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
   const signs = new Map(
     ['give_way', 'stop', 5, 10, 15, 20, 30, 40, 50, 60, 70].map((v) => [v, roundel(v)]),
   )
+  const railMaterial = new T.MeshLambertMaterial({ vertexColors: true })
   const shared = new Set([
+    railMaterial,
     cube,
     flat,
     ...signs.values(),
@@ -175,6 +186,7 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
   function* populate(tile, raw, terrain, scene) {
     const owns = (x, z) => home(x, z) === tile.id
     const roads = localRoads(tile.cx, tile.cz, size / 2 + 16)
+    const parking = parkingSite(owns, allYards)
     const pumps = stations.filter((y) => owns(...y.bay))
     const yards = allYards.filter((y) => owns(...y.bay))
     const { buildings, rural = [] } = raw.get(tile.id)
@@ -199,6 +211,9 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
     const rand = rng(106 + tile.i * 3391 + (tile.j - 45) * 53353),
       pick = (a) => a[Math.floor(rand() * a.length)]
     const grassMat = groundCover(surfacesKit.grassMat, tile, rural, ruralUniforms)
+    const localYards = pads.filter((y) => Math.abs(y.x - tile.cx) < 230 && Math.abs(y.z - tile.cz) < 230)
+    const inYard = (x, z, pad = 0) => localYards.some((y) => y.inside(x, z, pad))
+    const kerbs = new Map()
     yield* surfaces(
       scene,
       terrain,
@@ -210,7 +225,11 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
       tile,
       owns,
       country,
+      parking,
+      inYard,
+      kerbs,
     )
+    const rails = barrierBatch()
     let current
     function rise(x, z) {
       if (!deckRoads.has(current)) return 0
@@ -274,14 +293,12 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
       }
       return { box, pt, obstacle: (u, v, w, d) => solid(...pt(u, v), w, d, a) }
     }
-    const localYards = pads.filter((y) => Math.abs(y.x - tile.cx) < 230 && Math.abs(y.z - tile.cz) < 230)
-    const inYard = (x, z, pad = 0) => localYards.some((y) => y.inside(x, z, pad))
     const sightLines = []
     for (const r of roads)
       for (const c of r.controls)
         if (c.kind === 'signal') {
-          const [x, z] = along(r, c.s, (c.rev ? 1 : -1) * (r.w + 0.74))
-          sightLines.push([x, z])
+          const post = posts.get(c)
+          if (post) sightLines.push([post.x, post.z])
         }
     const avoid = []
     function lamp(x, z, a, side) {
@@ -301,47 +318,41 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
     for (const r of roads) {
       yield
       current = r
-      if (r.profile) {
-        for (let s = 2; s < r.len; s += 3) {
+      if (r.id === 43184426) schoolFence(r, frame, owns)
+      if (r.id === 4309428) {
+        if (owns(...r.points[0])) ironBridge(r, frame, levelAt)
+      } else if (r.profile && (r.id === 28754265 || r.id === 8030389)) {
+        if (owns(...r.points[0])) approachWalls(r, frame, levelAt)
+      } else if (r.profile) {
+        const level = (x, z, s) => terrain.height(x, z) + deckLift(x, z, liftAt(r, s))
+        const base = rails.beam(0.47, -0.05, 0.53, 0xb0ada4)
+        const top = rails.beam(0.14, 0.9, 1.06, 0x78858b)
+        for (const side of [-1, 1]) {
+          const edge = barrierEdge(r, side, 1.87, level)
+          const clear = (s) => {
+            if (liftAt(r, s) < 0.3) return false
+            const { x, z } = edge(s)
+            const [ex, ez, h] = deckPoint(r, s, x, z)
+            if (Math.hypot(ex - x, ez - z) > 0.05) return false
+            return clearBarrier(r, x, z, h)
+          }
+          for (const { a, b, x, z, y, yaw } of barrierSpans(r, 3, owns, edge, clear)) {
+            base(a, b)
+            top(a, b)
+            frame(x, z, yaw, y).box(0, 0.7, 0, 0.12, 0.65, 0.13, 0x667275)
+          }
+        }
+        for (let s = 2; s < r.len; s += 24) {
           const h = liftAt(r, s)
-          if (h < 0.3) continue
           const [x, z, a] = along(r, s)
           if (!owns(x, z)) continue
-          const { box, pt } = frame(x, z, -a)
-          const pitch =
-            terrain.pose(x, z, a, 1.5, 1.5).pitch +
-            Math.atan((liftAt(r, s + 1.5) - liftAt(r, s - 1.5)) / 3)
-          for (const side of [-1, 1]) {
-            const u = side * (r.w + 1.87)
-            const [px, pz] = pt(u, 0)
-            const [ex, ez, level] = deckPoint(r, s, px, pz)
-            if (Math.hypot(ex - px, ez - pz) > 0.05) continue
-            const other = nearby(px, pz, r)
-            if (
-              other.d < Math.max(7, other.r?.w + 1) &&
-              Math.abs(level - liftAt(other.r, other.s)) < 2.5
-            ) {
-              // Continue the parapet over seams between consecutive bridge ways.
-              const seam =
-                r.railRamp &&
-                other.r.name === r.name &&
-                [r.from, r.to].some(
-                  (n) => graph[n].length === 2 && (other.r.from === n || other.r.to === n),
-                )
-              if (!seam) continue
-            }
-            const { box: rail } = frame(px, pz, -a, terrain.height(px, pz) + level)
-            rail(0, 0.24, 0, 0.47, 0.58, 3.1, 0xb0ada4, 'box', pitch)
-            rail(0, 0.98, 0, 0.14, 0.16, 3.1, 0x78858b, 'box', pitch)
-            rail(0, 0.7, 0, 0.12, 0.65, 0.13, 0x667275)
-          }
           if (
-            (s - 2) % 24 === 0 &&
             h > 1.5 &&
             nearby(x, z, r).d > (r.railRamp ? 6.5 : 9) &&
             !built(x, z, 2) &&
             !cover(x, z, 5)
           ) {
+            const { box } = frame(x, z, -a)
             box(0, -h / 2 - 0.35, 0, 2.4, h - 0.3, 1.45, 0x999689)
             box(0, -1, 0, r.w * 1.75, 0.65, 1.7, 0xb7b4aa)
             current = null
@@ -352,24 +363,37 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
         }
       }
       if (water && !r.profile) {
-        for (let s = 1.5; s < r.len; s += 3) {
-          const [x, z, a] = along(r, s)
-          if (!owns(x, z) || cover(x, z, 2) !== 'water' || inYard(x, z, 5)) continue
-          const { box, pt } = frame(x, z, -a)
-          for (const side of [-1, 1]) {
-            const u = side * (r.w + (country && !r.motor ? 0.61 : 1.82))
-            if (nearby(...pt(u, 0), r).d < 6) continue
-            const pitch = terrain.pose(x, z, a, 1.5, 1.5).pitch
-            box(u, 0.31, 0, 0.42, 0.86, 3.14, 0x927665, 'brick', pitch)
-            box(u, 0.79, 0, 0.51, 0.16, 3.16, 0xc7bda6, 'box', pitch)
-            box(u, 1.05, 0, 0.075, 0.42, 0.075, 0x46575a)
-            box(u, 1.25, 0, 0.09, 0.11, 3.1, 0x46575a, 'box', pitch)
+        const cap = rails.beam(0.51, 0.71, 0.87, 0xc7bda6)
+        const top = rails.beam(0.09, 1.195, 1.305, 0x46575a)
+        for (const side of [-1, 1]) {
+          const edge = barrierEdge(r, side, country && !r.motor ? 0.61 : 1.82, levelAt)
+          const clear = (s, x, z) => {
+            if (cover(x, z, 2) !== 'water' || inYard(x, z, 5)) return false
+            const p = edge(s)
+            return clearBarrier(r, p.x, p.z, 0)
+          }
+          for (const { a, b, x, z, y, yaw, length } of barrierSpans(r, 3, owns, edge, clear)) {
+            const { box } = frame(x, z, yaw, y)
+            box(
+              0,
+              0.31,
+              0,
+              0.42,
+              0.86,
+              Math.hypot(length, b.y - a.y) + 0.04,
+              0x927665,
+              'brick',
+              Math.atan2(a.y - b.y, length),
+            )
+            cap(a, b)
+            top(a, b)
+            box(0, 1.05, 0, 0.075, 0.42, 0.075, 0x46575a)
           }
         }
       }
       markings(r, { owns, add, frame, heads, scene, levelAt, signs })
       if (r.motor) {
-        motorwayFurniture(r, { owns, scene, levelAt, frame, add, solid })
+        motorwayFurniture(r, { owns, scene, levelAt, frame, rails, solid })
         continue
       }
       if (country && !r.profile && !r.ring) {
@@ -382,8 +406,10 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
           const [x, z, a] = along(r, Math.max(0, r.len - 20))
           if (owns(x, z)) {
             const { box, pt } = frame(x, z, -a)
-            for (const u of [-4.6, 4.6]) box(u, 3.25, 0, 0.19, 6.8, 0.19, 0x596369)
-            box(0, 6.3, 0, 9.6, 0.32, 0.3, 0x545d62)
+            const { feet, centre, width } = gantrySpan(r, Math.max(0, r.len - 20), 4.6)
+            const size = feet.length === 1 ? 0.42 : 0.19
+            for (const u of feet) box(u, 3.25, 0, size, 6.8, size, 0x596369)
+            box(centre, 6.3, 0, width + 0.4, 0.32, 0.3, 0x545d62)
             box(-1.65, 6.35, 0.18, 5.45, 1.46, 0.16, 0x273434)
             const [u, v] = pt(-1.65, 0.28)
             panel(
@@ -428,28 +454,32 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
             }
           }
         }
-        for (let s = 0.5; s < r.len; s += 1) {
-          if (!clear(s)) continue
-          const [x, z, a] = along(r, s, side * (r.w + 0.11))
-          if (!owns(x, z) || nearby(x, z, r).d < 5.3 || inYard(x, z)) continue
-          if (!clearPaint(r, s, x, z, a, 0.225, 1)) continue
-          add('box', x, 0.037, z, 0.225, 0.1, 0.988, 0xc9c5b9, -a)
-          if (major && clearPaint(r, s, ...along(r, s, side * (r.w - 0.45)), 0.3, 1.02)) {
-            for (const k of [0.36, 0.55]) {
-              const [X, Z] = along(r, s, side * (r.w - k))
-              add('box', X, 0.014, Z, 0.09, 0.008, 1.02, 0xffcd50, -a)
+        if (major)
+          for (let s = 0.5; s < r.len; s += 1) {
+            if (!clear(s)) continue
+            const [x, z, a] = along(r, s, side * (r.w + 0.11))
+            if (!owns(x, z) || nearby(x, z, r).d < 5.3 || inYard(x, z)) continue
+            if (!clearPaint(r, s, x, z, a, 0.225, 1)) continue
+            if (parking && driveway(x, z)) continue
+            if (clearPaint(r, s, ...along(r, s, side * (r.w - 0.45)), 0.3, 1.02)) {
+              for (const k of [0.36, 0.55]) {
+                const [X, Z] = along(r, s, side * (r.w - k))
+                add('box', X, 0.014, Z, 0.09, 0.008, 1.02, 0xffcd50, -a)
+              }
             }
           }
-        }
         for (let s = side === -1 ? 16 : 35; s < r.len - 6; s += 52) {
           const [x, z, a] = along(r, s, side * (r.w + 0.89))
           if (!owns(x, z) || inYard(x, z, 1) || built(x, z, 0.65) || nearby(x, z, r).d < 7) continue
+          const h = liftAt(r, s)
+          if (!clearKerb(x, z, h, 0.23) || !freeOfPosts(x, z, h, 1)) continue
           lamp(x, z, a, side)
         }
         if (!r.ring && r.len > 65) {
-          const [x, z, a] = along(r, side === 1 ? r.len - 13 : 13, side * (r.w + 1.96))
-          if (owns(x, z) && !inYard(x, z, 2) && !built(x, z, 1) && nearby(x, z, r).d > 6) {
-            const yaw = -a + (side === 1 ? Math.PI : 0)
+          const plate = streetPlate(r, side)
+          if (!plate) continue
+          const { x, z, yaw } = plate
+          if (owns(x, z) && !inYard(x, z, 2) && !built(x, z, 1.4)) {
             const { box } = frame(x, z, yaw)
             for (const u of [-1, 1]) box(u, 0.48, 0, 0.063, 0.98, 0.065, 0x393c40)
             box(0, 1, 0, 2.73, 0.46, 0.07, 0x34373c)
@@ -469,12 +499,16 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
     }
     current = null
     for (const site of pumps) forecourt(scene, site, frame, terrain)
-    const railLift = yield* countryside(tile, raw, terrain, { frame, solid, inYard, built })
+    yield* countryside(tile, raw, terrain, { frame, solid, inYard, built })
     yield* town(scene, cells, frame, solid, inYard, terrain, buildings, context, buildingsKit, cover)
+    if (parking) carPark(frame, parking)
     const greens = [0x61903d, 0x729a41, 0x467444, 0x688747, 0x859d45, 0x407650, 0x798f41, 0x9fa94c]
     function tree(x, z, s) {
       if (
         clearFront(x, z) ||
+        (x > 11415 && x < 11458 && z > 20105 && z < 20156) ||
+        (parking && Math.abs(x - site.x - 8) < 33 && z > 20070 && z < 20131) ||
+        (x > 10720 && x < 10762 && z > 20153 && z < 20189) ||
         cover(x, z, 2) ||
         sightLines.some(([u, v]) => Math.hypot(u - x, v - z) < 6)
       )
@@ -668,6 +702,14 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
       }
     }
 
+    const railGeometry = rails.finish()
+    if (railGeometry) {
+      const railMesh = new T.Mesh(railGeometry, railMaterial)
+      railMesh.castShadow = railMesh.receiveShadow = true
+      railMesh.boundingSphere = railGeometry.boundingSphere
+      scene.add(railMesh)
+      cells.push(railMesh)
+    }
     for (const { type, list } of batches.values()) {
       yield
       const [geo, material] = shapes[type],
@@ -705,11 +747,11 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
       ground,
       buildings,
       walkers,
+      kerbs,
       grid,
       built,
       cover,
       corridors,
-      railLift,
       lights: signalHeads(scene, heads),
     }
   }
@@ -767,6 +809,7 @@ export function buildWorld(root, allYards, load, lightScene = () => {}) {
       await stream.warm(x, z, { progress })
       refresh()
     },
+    kerbTravel: (x, z, u, v, h) => kerbTravel(stream.active, x, z, u, v, h),
     obstaclesAt(x, z) {
       const out = []
       equipment.obstacles(out)

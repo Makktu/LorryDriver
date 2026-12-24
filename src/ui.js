@@ -8,7 +8,7 @@ import { renderIcons } from './icons.js'
 import {
   condition,
   conditionColour,
-  enforcementDamage,
+  atRisk,
   garageAt,
   garages,
   serviceInterval,
@@ -218,7 +218,7 @@ export function interfaceUI(state, action) {
       fit()
       return
     }
-    if (mode === 'workshop') {
+    if (mode === 'workshop' || mode === 'recovery') {
       workshopScreen(m, state)
       fit()
       return
@@ -712,7 +712,7 @@ export function interfaceUI(state, action) {
     const health = $('condition')
     health.style.color = conditionColour(p)
     health.style.setProperty('--tank', condition(p) + '%')
-    health.classList.toggle('critical', unroadworthy(p) && job.clock % 1 < 0.52)
+    health.classList.toggle('critical', atRisk(p) && job.clock % 1 < 0.52)
     html('condition-value', Math.round(condition(p)) + '%')
     const crossing = crossings.find(
       (c) =>
@@ -783,8 +783,7 @@ export function interfaceUI(state, action) {
         '<progress max="100" value="' +
         p.fuel +
         '"></progress>'
-    else if (unroadworthy(p))
-      msg = '<kbd>I</kbd> Lorry unroadworthy • ' + (workshop ? 'Repair in workshop' : 'Request recovery')
+    else if (unroadworthy(p)) msg = 'Lorry unroadworthy • Repair required'
     else if (workshop)
       msg = spd > 0.1 ? 'Stop in the blue service bay' : '<kbd>I</kbd> Repair and service lorry'
     else if (p.park && ['w', 's', 'arrowup', 'arrowdown'].some((key) => state.keys.has(key)))
@@ -815,8 +814,8 @@ export function interfaceUI(state, action) {
     else if (p.park) msg = '<kbd>B</kbd> Release parking brake'
     else if (nav.stop && nav.dist < 45)
       msg = nav.stop.garage ? 'Pull into the blue service bay' : 'Pull under the green diesel canopy'
-    else if ((p.vehicleDamage ?? 0) >= enforcementDamage && !nav.stop?.garage)
-      msg = '<kbd>I</kbd> Unsafe lorry • Police fines • Find a workshop'
+    else if (atRisk(p) && !nav.stop?.garage)
+      msg = '<kbd>I</kbd> Find a workshop • Another collision could put you off the road'
     else if ((p.serviceKm ?? 0) >= serviceInterval && !nav.stop?.garage)
       msg = '<kbd>I</kbd> Service due • Find a workshop'
     else if (p.fuel <= 10 && !nav.stop) msg = '<kbd>N</kbd> Critical fuel • Find diesel'

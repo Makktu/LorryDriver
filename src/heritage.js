@@ -259,6 +259,18 @@ export function gothic(id) {
 // Clear paved forecourts of procedural trees. Patches slope with the ground,
 // beneath the road surface, even at the edge of a neighbouring stream tile.
 export const forecourts = [
+  // St James Lane shop aprons, cottage thresholds and school entrance.
+  [11204, 20216, 0.39, 26, 14],
+  [10107, 20721, -0.79, 31, 17],
+  [10089, 20709, -0.79, 17, 6],
+  [10821, 20393, 0.41, 4, 12],
+  // Remembrance parade and the paved corner in front of the supermarket.
+  [10583.4, 20123.91, 1.24, 78, 12],
+  [10595, 20093, -0.362, 46, 18],
+  [10565, 20158, 1.24, 12, 19],
+  // Hagard Community Centre, Remembrance Road and eastern access ramp.
+  [10653.69, 20128.29, 2.8071, 52, 5.5],
+  [10674.51, 20144.53, 2.8071, 7, 16],
   [5801, 31224, -1.155, 45, 17],
   [5882, 31465, 2.176, 36, 10],
   [10210, 5318, -1.599, 57, 14],

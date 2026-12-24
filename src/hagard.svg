@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="768" viewBox="0 0 1024 768">
+  <!-- Original miniature paintings for the eastern wall, followed by the entrance and parking signs. -->
+  <defs>
+    <g id="child" stroke="#484568" stroke-width="6" stroke-linecap="round">
+      <path d="M-10 26l-6 36m26-36 6 36M-12 5l-23-19m47 19 22-24"/>
+      <path d="M-13 -6Q0 -12 13 -6l6 44h-38Z" stroke="none" fill="currentColor"/>
+      <circle cy="-24" r="16" stroke="none" fill="#f4c19c"/>
+      <path d="M-16 -22q-4-26 18-20 17 1 14 20L5-33Z" fill="#544456" stroke="none"/>
+      <path d="M-5-21q4 6 10 0" stroke-width="2.5" fill="none"/>
+    </g>
+    <g id="house">
+      <path d="M0 0h53v68H0Z" fill="#f5e6c1"/>
+      <path d="M-6 2l32-32L59 2Z" fill="#c25543"/>
+      <path d="M8 8h15v16H8zm21 0h15v16H29zM20 40h14v28H20Z" fill="#537291"/>
+    </g>
+    <g id="tree">
+      <path d="M0 0L2-109" stroke="#825953" stroke-width="11"/>
+      <path d="M-9-54q-56 0-34-48-7-31 21-37 29-45 55 2 39 6 15 45 8 49-57 38" fill="#438e79"/>
+      <path d="M0-52l-21-36M0-42l23-52M0-37v-78" stroke="#93665c" stroke-width="6" fill="none"/>
+    </g>
+    <pattern id="stars" width="54" height="48" patternUnits="userSpaceOnUse">
+      <path d="M15 5l3 9h9l-7 5 3 9-8-6-8 6 3-9-7-5h9Z" fill="#f6d480"/>
+      <circle cx="42" cy="36" r="4" fill="#f7eddd"/>
+    </pattern>
+  </defs>
+  <path fill="#324565" d="M0 0h256v384H0z"/>
+  <path fill="url(#stars)" d="M0 0h256v108H0z"/>
+  <path fill="#ca6d61" d="M0 98q100-50 256 0v160H0Z"/>
+  <path fill="#83bdb5" d="M0 194q116-100 256-22v212H0Z"/>
+  <path fill="#bea1a3" d="M0 282q123 45 256-22v124H0Z"/>
+  <use href="#tree" transform="translate(193 276) scale(1.18)"/>
+  <use href="#child" color="#ffcb60" transform="translate(56 212)"/>
+  <use href="#child" color="#585584" transform="translate(123 223)"/>
+  <path fill="#516fa0" d="M256 0h256v384H256z"/>
+  <circle cx="306" cy="72" r="36" fill="#ffda78"/>
+  <path fill="#f9eee1" d="M356 87q-15-29 22-30 11-48 53-17 47-14 47 37Z"/>
+  <path fill="#7eac94" d="M256 102q112-24 256 2v280H256Z"/>
+  <path fill="#664f54" d="M256 122q119 42 256-3v130q-125 45-256-6Z"/>
+  <path fill="#bc4e44" d="M264 206q-2-64 79-49 47 2 38 54l-18 27 14 95-37-4-14-86q-44 31-62-37"/>
+  <path d="M310 179l28 52-20 75m45-120-25 45" stroke="#904849" stroke-width="9" fill="none"/>
+  <use href="#child" color="#fece76" transform="translate(422 256) scale(.79)"/>
+  <use href="#child" color="#f9f1c6" transform="translate(472 259) scale(.75)"/>
+  <use href="#child" color="#40547e" transform="translate(395 325) scale(.68)"/>
+  <path fill="#658db4" d="M512 0h256v384H512z"/>
+  <circle cx="584" cy="59" r="37" fill="#f4d76f"/>
+  <path fill="#586686" d="M512 135l69-19 93-61 94-23v352H512Z"/>
+  <use href="#house" transform="translate(524 128)"/>
+  <use href="#house" transform="translate(581 123)"/>
+  <use href="#house" transform="translate(643 122)"/>
+  <use href="#house" transform="translate(703 108)"/>
+  <path fill="#9dd5bb" d="M512 170q110 34 256-8v222H512Z"/>
+  <path fill="#f5deb2" d="M638 183q-94 44 72 201h-90q-104-148 18-201"/>
+  <use href="#tree" transform="translate(703 264) scale(.81)"/>
+  <use href="#child" color="#bc5346" transform="translate(548 276) scale(.72)"/>
+  <use href="#child" color="#d7604b" transform="translate(724 313) scale(.78)"/>
+  <use href="#child" color="#eebb53" transform="translate(667 292) scale(.66)"/>
+  <path fill="#6994bc" d="M768 0h256v384H768z"/>
+  <path fill="url(#stars)" d="M768 288h256v96H768z"/>
+  <g font-family="sans-serif" text-anchor="middle" font-size="53" font-weight="bold" fill="#fff2d3">
+    <text x="896" y="61">KIDS</text>
+    <text x="896" y="124" fill="#f59575">EVENTS</text>
+    <text x="896" y="189">SPORT</text>
+    <text x="896" y="251" fill="#ffd795">ARTS</text>
+  </g>
+  <path fill="#1d4455" d="M0 388h1024v204H0z"/>
+  <circle cx="106" cy="488" r="75" fill="#e9d69d"/>
+  <path d="M54 509l52-63 52 63m-82-23v46h60v-46" fill="none" stroke="#265969" stroke-width="13"/>
+  <g fill="#fffaf0" font-family="sans-serif" text-anchor="middle">
+    <text x="591" y="481" font-size="94" font-weight="bold" letter-spacing="13">HAGARD</text>
+    <text x="591" y="549" font-size="54" letter-spacing="4">COMMUNITY CENTRE</text>
+    <rect x="0" y="592" width="140" height="176" fill="#174798"/>
+    <rect x="8" y="600" width="124" height="160" rx="6" stroke="white" stroke-width="3" fill="none"/>
+    <text x="70" y="628" font-size="23">Parking</text>
+    <text x="70" y="749" font-size="21">Reserved</text>
+    <circle cx="59" cy="646" r="9"/>
+    <path d="M58 658l6 28h23l12 21 9-4m-46-31h18m-31 6a22 22 0 1 0 32 24" stroke="white" stroke-width="7" fill="none"/>
+  </g>
+</svg>

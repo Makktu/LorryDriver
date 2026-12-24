@@ -1,4 +1,8 @@
-import { deckPoint, deckRoads } from './decks.js'
+import { indexKerb } from './kerbs.js'
+import { pavementPlan } from './pavements.js'
+import { clearKerb } from './roadside.js'
+import { driveway, parkingGround } from './precinct-parking.js'
+import { deckLift, deckPoint, deckRoads } from './decks.js'
 import { forecourts } from './heritage.js'
 import * as T from 'three'
 import { liftAt, width, height } from './map.js'
@@ -48,6 +52,9 @@ export function* surfaces(
   tile,
   owns,
   country,
+  parking,
+  inYard = () => false,
+  kerbs,
 ) {
   const batches = new Map()
   function batch(x, z, mat, order) {
@@ -95,6 +102,13 @@ export function* surfaces(
       point(b, u + c * dx + s * dz, v - s * dx + c * dz, -0.077)
     })
   }
+  if (parking)
+    parkingGround(parking, (pt, left, right, near, far, paved) => {
+      const b = batch(...pt(left, near), paved ? foot : shoulder, paved ? -12 : -13)
+      grid(b, Math.ceil(right - left), Math.ceil(far - near), (u, v) => {
+        point(b, ...pt(left + (right - left) * u, far - (far - near) * v), paved ? -0.051 : -0.019)
+      })
+    })
   for (const y of yards) {
     const b = batch(y.x, y.z, concrete, -9)
     grid(b, y.span * 2, y.depth - 4, (u, v) =>
@@ -138,6 +152,120 @@ export function* surfaces(
           surfacePoint(b, x + Math.cos(a) * w * v, z + Math.sin(a) * w * v, r, s, lift, 0.24)
         })
       }
+    }
+  }
+  // One indexed kerb strip per run. Its face, top and back share the
+  // same cross sections on slopes, including the tangent points of turns.
+  const { runs, corners, bends } = pavementPlan(roads, tile, country)
+  let kerb
+  const access = (x, z) => inYard(x, z) || (parking && driveway(x, z))
+  let previous
+  function section(sample, h, join) {
+    const { x, z, nx, nz, width = 0.22 } = sample
+    if (join && kerbs) indexKerb(kerbs, previous, sample, h)
+    previous = sample
+    kerb ??= batch(x, z, edge, -11)
+    const base = kerb.pos.length / 3
+    for (const [offset, y] of [
+      [0, -0.06],
+      [0, 0.085],
+      [width, 0.085],
+      [width, -0.06],
+    ]) {
+      const u = x + offset * nx,
+        v = z + offset * nz
+      point(kerb, u, v, deckLift(u, v, h) + y)
+    }
+    if (join)
+      for (let j = 0; j < 3; j++) {
+        const k = base + j
+        kerb.indices.push(k - 4, k - 3, k, k, k - 3, k + 1)
+      }
+  }
+  let remaining = 48
+  for (const { e, x, z, nx, nz, start, end, startWidth, endWidth } of runs) {
+    let join = false
+    if (!--remaining) {
+      yield
+      remaining = 48
+    }
+    const count = Math.ceil((end - start) / 1.2)
+    for (let i = 0; i < count; i++) {
+      const a = start + ((end - start) * i) / count,
+        b = start + ((end - start) * (i + 1)) / count
+      const u = x + (e.dx * (a + b)) / 2,
+        v = z + (e.dz * (a + b)) / 2
+      if (!owns(u, v) || access(u + 0.11 * nx, v + 0.11 * nz)) {
+        join = false
+        continue
+      }
+      const sample = (t) =>
+        section(
+          {
+            x: x + t * e.dx,
+            z: z + t * e.dz,
+            nx,
+            nz,
+            width: t === start ? startWidth : t === end ? endWidth : undefined,
+          },
+          liftAt(e.r, e.s + t),
+          join,
+        )
+      if (!join) {
+        sample(a)
+        join = true
+      }
+      sample(b)
+    }
+  }
+  yield
+  for (const { x, z, h, points, radius, ux, uz } of corners) {
+    if (!owns(x, z)) continue
+    const asphalt = batch(x, z, road, -10)
+    const n = points.length - 1
+    // Fill the original square corner up to the new arc. The outer edge
+    // of the pavement follows a concentric arc back to the existing slabs.
+    grid(asphalt, n, 2, (i, j) => {
+      // Lap a few centimetres under each straight to hide raster cracks.
+      const p = points[Math.round(i * n)],
+        u = x + (p.x - x) * j - 0.065 * ux * (1 - j),
+        v = z + (p.z - z) * j - 0.065 * uz * (1 - j)
+      point(asphalt, u, v, deckLift(u, v, h) + 0.003, 0.02)
+    })
+    if (radius > 2.35) {
+      const paving = batch(x, z, foot, -12)
+      grid(paving, n, 2, (i, j) => {
+        const p = points[Math.round(i * n)],
+          u = p.x + p.nx * j * 2.35,
+          v = p.z + p.nz * j * 2.35
+        point(paving, u, v, deckLift(u, v, h) - 0.052)
+      })
+    }
+    let join = false
+    for (const p of points) {
+      if (access(p.x, p.z)) {
+        join = false
+        continue
+      }
+      section(p, h, join)
+      join = true
+    }
+  }
+  for (const { x, z, h, radius, from, turn } of bends) {
+    if (!owns(x, z)) continue
+    let join = false
+    for (let i = 0, n = Math.ceil(Math.abs(turn) / 0.16); i <= n; i++) {
+      const a = from + (turn * i) / n,
+        nx = Math.cos(a),
+        nz = Math.sin(a)
+      const u = x + nx * radius,
+        v = z + nz * radius
+      if (access(u, v) || !clearKerb(u, v, h, -0.015)) {
+        join = false
+        continue
+      }
+      section({ x: u, z: v, nx, nz }, h, join)
+      join = true
     }
   }
   // Continuous underside and fascia, sharing the road's longitudinal samples.

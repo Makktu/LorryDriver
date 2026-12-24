@@ -1,3 +1,4 @@
+import { gantrySpan } from './roadside.js'
 import * as T from 'three'
 import { canvas, texture, cube, flat } from './art.js'
 import { control, along, liftAt } from './map.js'
@@ -128,11 +129,12 @@ export function gantries(stream, lightScene = () => {}) {
       item.level = level
       const draw = (...args) => box(item, ...args)
       if (stage !== undefined) {
-        for (const k of [-1, 1]) {
-          draw(k * (r.w + 1.64), 3.6, 0, 0.32, 7.8, 0.34, 0x687580)
-          draw(k * (r.w + 1.64), 0.5, 0, 0.68, 1.3, 0.75, 0x94989a)
+        const beam = gantrySpan(r, s, r.w + 1.64)
+        for (const foot of beam.feet) {
+          draw(foot, 3.6, 0, 0.32, 7.8, 0.34, 0x687580)
+          draw(foot, 0.5, 0, 0.68, 1.3, 0.75, 0x94989a)
         }
-        draw(0, 7.45, 0, 2 * r.w + 3.6, 0.5, 0.44, 0x65717c)
+        draw(beam.centre, 7.45, 0, beam.width + 0.32, 0.5, 0.44, 0x65717c)
         draw(0, 7.55, 0.35, 2 * r.w - 0.45, 4, 0.45, 0x242d34)
         const m = new T.Mesh(
           flat,

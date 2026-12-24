@@ -144,3 +144,62 @@ test('rail and road decks clear one another on both carriageways and stay flush 
   assert.equal(kenpas.size, 2)
   for (const c of gates) assert(Math.abs(rail(c.x, c.z) - liftAt(c.r, c.s)) < 0.1)
 })
+
+import { deckLift } from '../src/decks.js'
+import { lines } from '../src/railway.js'
+import { railHeight } from '../src/rail-level.js'
+import { spans, trackHeight } from '../src/countryside.js'
+
+test('Festival Island deck retains its climb without steps at strip ends', () => {
+  const r = roads[7031]
+  assert.equal(r.name, 'Festival Island')
+  const y = (s) => {
+    const [x, z] = along(r, s)
+    return terrain.height(x, z) + deckLift(x, z, liftAt(r, s))
+  }
+  assert(y(20) - y(0) > 0.95)
+  for (let s = 2; s <= 22; s++) assert(Math.abs(y(s - 2) - 2 * y(s) + y(s + 2)) < 0.06)
+})
+
+test('passenger and freight bogies follow continuous grades on every service', () => {
+  for (const line of lines) {
+    let last
+    for (let s = 0; s < line.length; s += 2) {
+      const grade = (railHeight(line, s + 2) - railHeight(line, s)) / 2
+      assert(Math.abs(grade) < 0.0601)
+      if (last !== undefined && s < line.length - 7) assert(Math.abs(grade - last) < 0.013)
+      last = grade
+    }
+  }
+})
+
+test('ballast joins stay drivable across streamed tiles and switches', () => {
+  const size = pack.size,
+    raw = new Map()
+  for (const tile of tiles) {
+    const [e, n] = tile.tile
+    raw.set((e - origin[0]) / size + ',' + ((origin[1] - n) / size - 1), tile)
+  }
+  let count = 0
+  for (const [key, tile] of raw) {
+    if (!tile.rural?.some(([k]) => k === 'rail')) continue
+    const [i, j] = key.split(',').map(Number),
+      needs = []
+    for (let a = i - 1; a <= i + 1; a++)
+      for (let b = j - 1; b <= j + 1; b++) if (raw.has(a + ',' + b)) needs.push(a + ',' + b)
+    const area = { x: i * size, z: j * size, cx: (i + 0.5) * size, cz: (j + 0.5) * size, needs }
+    const lift = bridgeHeight(area, raw, terrain)
+    for (const [kind, , points] of tile.rural)
+      if (kind === 'rail') {
+        for (const [x, z, a, d] of spans(area, points, 6)) {
+          const u = (Math.cos(a) * d) / 2,
+            v = (-Math.sin(a) * d) / 2
+          const start = trackHeight(x - u, z - v, terrain, lift)
+          const end = trackHeight(x + u, z + v, terrain, lift)
+          assert(Math.abs(start - end) <= d * 0.06 + 0.001, key + ' at ' + x + ',' + z)
+          count++
+        }
+      }
+  }
+  assert(count > 63000)
+})
