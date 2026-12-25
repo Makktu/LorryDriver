@@ -72,7 +72,8 @@ export function kerbStep(dt, p, old, oldTrailer, model, travel) {
   }
   state.x = p.x
   state.z = p.z
-  let drag = 0
+  let drag = 0,
+    thump = 0
   function sweep(body, x, z, a, axles, extension, trailer) {
     if (x === body.x && z === body.z && a === body.a) return
     const sin = Math.sin(a),
@@ -93,6 +94,7 @@ export function kerbStep(dt, p, old, oldTrailer, model, travel) {
         // Share a wheel strike across the axle group. A trailer kick reaches
         // the tractor through the fifth wheel, behind the driver's seat.
         const kick = (impulse * 2) / axles.length
+        thump = Math.max(thump, Math.abs(impulse) * (trailer ? 0.55 : 1))
         if (trailer) {
           state.vt += kick * 1.9
           state.vl += kick * side * 0.65
@@ -117,4 +119,5 @@ export function kerbStep(dt, p, old, oldTrailer, model, travel) {
   spring(state, 'roll', 'vr', dt, 0.033)
   spring(state, 'rear', 'vt', dt, 0.11)
   spring(state, 'lean', 'vl', dt, 0.035)
+  return thump
 }

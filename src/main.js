@@ -84,8 +84,8 @@ function syncTruck() {
 const p = start(),
   sound = new Sound(),
   keys = new Set()
-function report(event, notice, receipt) {
-  sound.play(event)
+function report(event, notice, receipt, intensity) {
+  sound.play(event, intensity)
   if (event === 'paid' && receipt) {
     state.receipt = notice
     state.delivery = receipt
@@ -864,7 +864,7 @@ function draw(dt) {
   p.elevation = pose.y
   p.lights = weather.headlights
   ai.sync(p, weather)
-  railView(ai.time(), p)
+  railView(ai.time(), p, state.cab, (state.cab ? p.a : camHeading) + orbit)
   world.signals(ai.time())
   rain.update(weather, p)
   walkers.sync(p, job.clock)
@@ -1000,7 +1000,15 @@ function frame(now) {
       state.nav = directions()
       navTimer = 0.12
     }
-    sound.update(p, state.cab, !!state.pause, weather)
+    sound.update(
+      p,
+      state.cab,
+      !!state.pause,
+      weather,
+      ai.cars,
+      job.tier,
+      (state.cab ? p.a : camHeading) + orbit,
+    )
     draw(dt)
   } else if (!pausedFrame) draw(0)
   pausedFrame = !!state.pause

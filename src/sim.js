@@ -827,6 +827,8 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
                 (100 - p.vehicleDamage) +
                 '% intact' +
                 (cargoLoss ? ' • Cargo ' + (100 - job.damage) + '%' : ''),
+          undefined,
+          Math.min(1, 0.18 + (contact?.speed ?? speed) / 22),
         )
       }
       // Damage uses the original closing speed. Only the momentum response
@@ -838,7 +840,10 @@ export function drive(dt, p, keys, job, world, ai, report, weather) {
       runDistance = Math.hypot(p.x - old[0], p.z - old[1])
     } else if (t) p.trailer = t
   }
-  if (world.kerbTravel) kerbStep(dt, p, old, oldTrailer, model, world.kerbTravel)
+  if (world.kerbTravel) {
+    const thump = kerbStep(dt, p, old, oldTrailer, model, world.kerbTravel)
+    if (thump > 0.04) report('kerb', undefined, undefined, thump)
+  }
   const travelled = Math.sign(p.v) * runDistance * Math.cos(pitch)
   if (
     crossing &&

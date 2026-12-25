@@ -52,13 +52,30 @@ export function trains(scene, world, sound) {
       mesh.setColorAt(mesh.count++, color.set(col))
     }
   }
-  function coach(line, s, length, index, freight, p) {
+  function coach(line, s, length, index, freight, p, speed) {
     const a = sampleRail(line, s - length * 0.36),
       b = sampleRail(line, s + length * 0.36)
     const x = (a[0] + b[0]) / 2,
       z = (a[1] + b[1]) / 2
     const dist = Math.hypot(x - p.x, z - p.z)
-    if (dist > 370 || !world.active.has(home(x, z))) return Infinity
+    if (dist > 370 || !world.active.has(home(x, z))) return
+    if (sound.scene && dist < 240) {
+      const span = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+      sound.scene.coach(
+        p,
+        listenerYaw,
+        x,
+        z,
+        (b[0] - a[0]) / span,
+        (b[1] - a[1]) / span,
+        speed,
+        length,
+        index,
+        freight,
+        elapsed,
+        inside,
+      )
+    }
     const ya = railHeight(line, s - length * 0.36) + 0.17,
       yb = railHeight(line, s + length * 0.36) + 0.17
     const box = local(
@@ -90,7 +107,7 @@ export function trains(scene, world, sound) {
       box(0, 2.36, 0, 2.53, 2.7, L - 0.65, paint)
       if (dist < 115) for (let j = -6; j <= 6; j++) box(0, 2.36, j * 1.11, 2.62, 2.52, 0.18, 0x54565a)
       box(0, 3.74, 0, 2.56, 0.08, L - 0.62, 0x777d7f)
-      return dist
+      return
     }
     const paint = freight ? 0x9c2826 : 0xe1e6e6
     box(0, 2.23, 0, 2.74, 2.63, L, paint)
@@ -128,7 +145,6 @@ export function trains(scene, world, sound) {
           bright,
         )
     }
-    return dist
   }
   function gates(c, time) {
     for (const dir of [1, -1]) {
@@ -177,11 +193,18 @@ export function trains(scene, world, sound) {
     }
   }
   let nextBell = 0,
-    nextClack = 0
+    previousTime,
+    listenerYaw,
+    inside,
+    elapsed
+  const delays = new Map()
   const nearby = new Map()
-  return (time, p) => {
+  return (time, p, cab = false, yaw = p.a) => {
+    elapsed = time - (previousTime ?? time)
+    previousTime = time
+    inside = cab
+    listenerYaw = yaw
     if (time < nextBell - 0.5) nextBell = 0
-    if (time < nextClack - 0.3) nextClack = 0
     bodies.count = bright.count = bulbs.count = wheels.count = 0
     nearby.clear()
     for (const k of world.active.keys()) {
@@ -195,7 +218,6 @@ export function trains(scene, world, sound) {
         } else nearby.set(line, [lo, hi])
       }
     }
-    let nearest = Infinity
     for (const c of crossings) {
       const d = Math.hypot(p.x - c.x, p.z - c.z)
       if (d > 310 || !world.active.has(home(c.x, c.z))) continue
@@ -206,6 +228,9 @@ export function trains(scene, world, sound) {
       }
     }
     for (const [line, [lo, hi]] of nearby) {
+      const held = line.delay - (delays.get(line) ?? line.delay)
+      delays.set(line, line.delay)
+      const speed = elapsed > 0 && held > 0 ? line.speed * Math.max(0, 1 - held / elapsed) : line.speed
       const spacing = line.period * line.speed
       for (let probe = lo; probe < hi + spacing; probe += spacing) {
         const { freight, front, length } = service(line, time, probe)
@@ -213,14 +238,11 @@ export function trains(scene, world, sound) {
         const len = freight ? 18 : 21
         for (let i = 0; i < length / len; i++) {
           const s = front - len * (i + 0.5)
-          if (s > 0 && s < line.length) nearest = Math.min(nearest, coach(line, s, len, i, freight, p))
+          if (s > 0 && s < line.length) coach(line, s, len, i, freight, p, speed)
         }
       }
     }
-    if (nearest < 92 && time > nextClack) {
-      sound.play('rail')
-      nextClack = time + 0.28
-    }
+    sound.scene?.finishRail(cab)
     for (const mesh of [bodies, bright, bulbs, wheels]) {
       mesh.visible = mesh.count > 0
       if (!mesh.visible) continue
